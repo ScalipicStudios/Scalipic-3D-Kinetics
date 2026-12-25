@@ -1,0 +1,57 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+export type Status = "working" | "ready" | "failed" | "stopped";
+export type Message = { role: "user" | "claude" | "step" | "error"; text: string; images: string[]; at: number };
+export type Model = {
+  id: string;
+  name: string;
+  status: Status;
+  created: number;
+  updated: number;
+  stats: { parts: number; triangles: number; size: [number, number, number]; print?: { open: number; groups: number; base: boolean } | null } | null;
+  profile?: string | null;
+  messages: Message[];
+};
+export type Setup = { problems: string[]; folder: string };
+
+export type GuideKind = "agents" | "skills" | "profiles";
+export type Guide = { name: string; title: string; description: string; toon: boolean; original: boolean };
+export type ProgramKind = "claude" | "openclaude" | "opencode" | "other";
+export type Program = { kind: ProgramKind; path: string; model: string };
+export type Found = { kind: ProgramKind; path: string | null; version: string | null };
+export type Mode = "auto" | "manual" | "off";
+export type Connection = { mode: Mode; server: string; project: string };
+export type EngineId = "unity" | "unreal" | "godot";
+export type Settings = { program: Program; blender: Connection } & Record<EngineId, Connection>;
+export type State = { state: "connected" | "waiting" | "missing" | "off"; text: string };
+
+export const engineName: Record<EngineId, string> = { unity: "Unity", unreal: "Unreal", godot: "Godot" };
+
+export const api = {
+  setup: () => invoke<Setup>("setup"),
+  list: () => invoke<Model[]>("list_models"),
+  create: (name: string, text: string, images: string[], profile: string | null) => invoke<Model>("create_model", { name, text, images, profile }),
+  send: (id: string, text: string, images: string[]) => invoke<Model>("send_message", { id, text, images }),
+  stop: () => invoke<void>("stop"),
+  file: (id: string, file: string) => invoke<ArrayBuffer>("model_file", { id, file }),
+  openInBlender: (id: string) => invoke<void>("open_in_blender", { id }),
+  saveFromBlender: (id: string) => invoke<Model>("save_from_blender", { id }),
+  openFolder: (id: string) => invoke<void>("open_folder", { id }),
+  remove: (id: string) => invoke<void>("delete_model", { id }),
+  sendToEngine: (id: string, engine: EngineId) => invoke<Model>("send_to_engine", { id, engine }),
+  settings: () => invoke<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
+  findPrograms: () => invoke<Found[]>("find_programs"),
+  checkConnection: (engine: EngineId | null) => invoke<State>("check_connection", { engine }),
+  choose: (folder: boolean) => invoke<string | null>("choose", { folder }),
+  guides: (kind: GuideKind) => invoke<Guide[]>("list_guides", { kind }),
+  readGuide: (kind: GuideKind, name: string) => invoke<string>("read_guide", { kind, name }),
+  saveGuide: (kind: GuideKind, name: string, text: string) => invoke<void>("save_guide", { kind, name, text }),
+  deleteGuide: (kind: GuideKind, name: string) => invoke<void>("delete_guide", { kind, name }),
+  restoreGuide: (kind: GuideKind, name: string) => invoke<void>("restore_guide", { kind, name }),
+  onModel: (run: (model: Model) => void) => listen<Model>("model", (e) => run(e.payload)),
+  onPicture: (run: (picture: { model: string; data: string }) => void) => listen<{ model: string; data: string }>("picture", (e) => run(e.payload)),
+};
+
+export const statusText: Record<Status, string> = { working: "A modelar", ready: "Pronto", failed: "Falhou", stopped: "Parado" };
