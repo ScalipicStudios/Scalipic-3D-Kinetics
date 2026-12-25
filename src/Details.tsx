@@ -49,7 +49,7 @@ export function Details({ model, profiles, onAgain, busy, picture, onBack, onGon
 
   return (
     <div className="details">
-      <section className="stage" aria-label="Modelo">
+      <section className={working ? "stage live" : "stage"} aria-label="Modelo">
         <header>
           <button type="button" className="quiet" onClick={onBack}>Biblioteca</button>
           <h1>{model.name}</h1>

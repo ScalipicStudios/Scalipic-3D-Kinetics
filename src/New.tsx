@@ -1,3 +1,4 @@
+import { TitleBar } from "./TitleBar";
 import { useEffect, useRef, useState } from "react";
 import { api, type Guide, type Model } from "./api";
 import { References, useReferences, type Reference } from "./images";
@@ -53,6 +54,8 @@ export function New({ busy, profiles, start, onMade, onClose }: { busy: boolean;
           <button className="main" disabled={busy || sending || !name.trim() || !text.trim()}>Começar a modelar</button>
         </footer>
       </form>
+      {/* What is behind a dialog can't be clicked, and the window must still move and close. */}
+      <TitleBar />
     </dialog>
   );
 }

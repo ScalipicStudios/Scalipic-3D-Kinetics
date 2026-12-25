@@ -10,6 +10,7 @@ import { Picture } from "./images";
 import { New, type Start } from "./New";
 import { profileName, sorted } from "./Profiles";
 import { Options } from "./Options";
+import { TitleBar } from "./TitleBar";
 import { UpdateBar } from "./Updates";
 import "./style.css";
 
@@ -42,20 +43,24 @@ function App() {
   const looks = [...new Set(models?.flatMap((m) => m.profile ?? []))];
   const shownOnly = looks.includes(only ?? "") ? only : undefined;
   const shown = models?.find((m) => m.id === open);
-  if (shown) {
+  const details = () => {
+    if (!shown) return null;
     const gone = () => { setModels((all) => all?.filter((m) => m.id !== shown.id)); setOpen(undefined); };
     return <Details key={shown.id} model={shown} busy={busy} picture={pictures[shown.id]} profiles={profiles} onBack={() => setOpen(undefined)} onGone={gone} onAgain={(start) => { setOpen(undefined); setMaking(start); }} />;
-  }
+  };
   return (
     <>
+    <TitleBar>
+    <span className="brand" data-tauri-drag-region>Scalipic 3D Kinetics</span>
     <nav aria-label="Páginas">
-      <span className="brand">Scalipic 3D Kinetics</span>
       {(Object.keys(pages) as (keyof typeof pages)[]).map((p) => (
-        <button key={p} type="button" aria-current={p === page ? "page" : undefined} onClick={() => setPage(p)}>{pages[p]}</button>
+        <button key={p} type="button" aria-current={p === page ? "page" : undefined} onClick={() => { setOpen(undefined); setPage(p); }}>{pages[p]}</button>
       ))}
     </nav>
-    <UpdateBar busy={busy} />
-    {page === "agents" || page === "skills" || page === "profiles" ? <Guides key={page} kind={page} /> : page === "connections" ? <Connections /> : page === "options" ? <Options onChange={() => void api.setup().then(setSetup)} /> : (
+    </TitleBar>
+    <div className="content" key={shown?.id ?? page}>
+    {!shown && <UpdateBar busy={busy} />}
+    {shown ? details() : page === "agents" || page === "skills" || page === "profiles" ? <Guides key={page} kind={page} /> : page === "connections" ? <Connections /> : page === "options" ? <Options onChange={() => void api.setup().then(setSetup)} /> : (
     <main className="library">
       <header>
         <h1>Biblioteca</h1>
@@ -91,6 +96,7 @@ function App() {
       {making && <New busy={busy} profiles={profiles} start={making === "new" ? undefined : making} onClose={() => setMaking(undefined)} onMade={(m) => { put(m); setMaking(undefined); setOpen(m.id); }} />}
     </main>
     )}
+    </div>
     </>
   );
 }

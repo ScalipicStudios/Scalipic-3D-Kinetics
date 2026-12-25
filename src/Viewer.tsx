@@ -72,11 +72,15 @@ export function Viewer({ id, version, toon = false }: { id: string; version: num
         sun.shadow.mapSize.set(2048, 2048);
         sun.shadow.normalBias = reach / 250;
         Object.assign(sun.shadow.camera, { left: -reach * 1.6, right: reach * 1.6, top: reach * 1.6, bottom: -reach * 1.6, near: reach / 10, far: reach * 8 });
-        const floor = new THREE.Mesh(new THREE.CircleGeometry(reach * 8, 48), new THREE.ShadowMaterial({ opacity: 0.22 }));
+        const floor = new THREE.Mesh(new THREE.CircleGeometry(reach * 8, 48), new THREE.ShadowMaterial({ opacity: 0.45 }));
         floor.rotation.x = -Math.PI / 2;
         floor.position.set(middle.x, box.min.y, middle.z);
         floor.receiveShadow = true;
-        scene.add(sun, sun.target, floor);
+        // From behind, so that dark models stand out from the dark stage.
+        const edge = new THREE.DirectionalLight("#fff", 0.7);
+        edge.position.copy(middle).add(new THREE.Vector3(1, 0.7, -1.2).multiplyScalar(reach * 2));
+        edge.target = sun.target;
+        scene.add(sun, sun.target, edge, floor);
         if (toon) { sun.intensity = 2.2; scene.add(new THREE.HemisphereLight("#fff", "#c9c4dd", 1.3)); }
         const far = (reach / Math.sin((camera.fov * Math.PI) / 360)) * 1.1;
         camera.near = far / 200;
