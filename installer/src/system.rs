@@ -122,7 +122,7 @@ mod only {
         let Ok(this) = std::env::current_exe() else { return };
         let ours = this.file_name().is_some_and(|n| n.to_string_lossy().starts_with("scalipic-kinetics-uninstall-"))
             && this.parent().is_some_and(|p| fs::canonicalize(p).ok() == fs::canonicalize(std::env::temp_dir()).ok());
-        let copy = Some(this).filter(|_| ours);
+        let copy = ours.then_some(this);
         if copy.is_none() && leftover.is_none() {
             return;
         }

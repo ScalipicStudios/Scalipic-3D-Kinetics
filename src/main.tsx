@@ -10,6 +10,7 @@ import { Picture } from "./images";
 import { New, type Start } from "./New";
 import { profileName, sorted } from "./Profiles";
 import { Options } from "./Options";
+import { UpdateBar } from "./Updates";
 import "./style.css";
 
 const pages = { library: "Biblioteca", profiles: "Perfis", agents: "Agents", skills: "Skills", connections: "MCP Connections", options: "Configurações" };
@@ -53,6 +54,7 @@ function App() {
         <button key={p} type="button" aria-current={p === page ? "page" : undefined} onClick={() => setPage(p)}>{pages[p]}</button>
       ))}
     </nav>
+    <UpdateBar busy={busy} />
     {page === "agents" || page === "skills" || page === "profiles" ? <Guides key={page} kind={page} /> : page === "connections" ? <Connections /> : page === "options" ? <Options onChange={() => void api.setup().then(setSetup)} /> : (
     <main className="library">
       <header>

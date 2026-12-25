@@ -26,6 +26,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
+      - name: The tag is the version of the app
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          for f in src-tauri installer; do grep -qx "version = \"${GITHUB_REF_NAME#v}\"" $f/Cargo.toml; done
       - name: Rust
         run: rustup update stable && rustup default stable
       - uses: Swatinem/rust-cache@v2
@@ -51,12 +56,11 @@ jobs:
         run: mkdir out && cp installer/target/release/kinetics-setup.exe out/Scalipic-3D-Kinetics-Setup-Windows-x64.exe
       - name: Download for Linux
         if: runner.os == 'Linux'
-        # In an archive, because a plain download loses the right to run.
-        run: |
-          mkdir out && cp installer/target/release/kinetics-setup scalipic-3d-kinetics-setup
-          tar czf out/Scalipic-3D-Kinetics-Setup-Linux-x64.tar.gz scalipic-3d-kinetics-setup
+        run: mkdir out && cp installer/target/release/kinetics-setup out/Scalipic-3D-Kinetics-Setup-Linux-x64.run
+      # Only to hand them to the release below.
       - uses: actions/upload-artifact@v4
-        with: { name: "${{ runner.os }}", path: out, if-no-files-found: error }
+        if: startsWith(github.ref, 'refs/tags/v')
+        with: { name: "${{ runner.os }}", path: out, if-no-files-found: error, retention-days: 1 }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -74,6 +78,6 @@ jobs:
           NOTES: |
             **Windows:** descarrega `Scalipic-3D-Kinetics-Setup-Windows-x64.exe` e abre-o.
 
-            **Linux:** descarrega `Scalipic-3D-Kinetics-Setup-Linux-x64.tar.gz`, extrai e corre `./scalipic-3d-kinetics-setup`.
+            **Linux:** descarrega `Scalipic-3D-Kinetics-Setup-Linux-x64.run`, dá-lhe permissão com `chmod +x` e abre-o.
 
-            O mesmo programa instala, atualiza e desinstala. O que precisas de ter no computador está no [README](https://github.com/${{ github.repository }}#o-que-precisas).
+            O mesmo programa instala e desinstala. Depois de instalada, a app atualiza-se sozinha. O que precisas de ter no computador está no [README](https://github.com/${{ github.repository }}#o-que-precisas).

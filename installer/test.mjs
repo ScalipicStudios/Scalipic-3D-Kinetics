@@ -24,6 +24,8 @@ if (windows) must(listed(), "Windows lists the app");
 else execFileSync("desktop-file-validate", [menu], { stdio: "inherit" });
 execFileSync(setup, ["--silent", "--dir", dir], { stdio: "inherit" });
 must(existsSync(app), "installing again works");
+execFileSync(setup, ["--update"], { stdio: "inherit" });
+must(existsSync(app) && existsSync(menu), "updating keeps the app where it is");
 
 const mine = join(dir, "mine.txt");
 writeFileSync(mine, "of the user");

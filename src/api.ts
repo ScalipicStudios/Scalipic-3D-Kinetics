@@ -23,7 +23,8 @@ export type Found = { kind: ProgramKind; path: string | null; version: string | 
 export type Mode = "auto" | "manual" | "off";
 export type Connection = { mode: Mode; server: string; project: string };
 export type EngineId = "unity" | "unreal" | "godot";
-export type Settings = { program: Program; blender: Connection } & Record<EngineId, Connection>;
+export type Settings = { program: Program; blender: Connection } & Record<EngineId, Connection> & { updates: boolean };
+export type Update = { state: "idle" | "checking" | "current" } | { state: "downloading" | "ready"; version: string } | { state: "failed"; text: string };
 export type State = { state: "connected" | "waiting" | "missing" | "off"; text: string };
 
 export const engineName: Record<EngineId, string> = { unity: "Unity", unreal: "Unreal", godot: "Godot" };
@@ -50,6 +51,10 @@ export const api = {
   saveGuide: (kind: GuideKind, name: string, text: string) => invoke<void>("save_guide", { kind, name, text }),
   deleteGuide: (kind: GuideKind, name: string) => invoke<void>("delete_guide", { kind, name }),
   restoreGuide: (kind: GuideKind, name: string) => invoke<void>("restore_guide", { kind, name }),
+  updateState: () => invoke<[string, Update]>("update_state"),
+  checkUpdate: () => invoke<void>("check_update"),
+  applyUpdate: () => invoke<void>("apply_update"),
+  onUpdate: (run: (update: Update) => void) => listen<Update>("update", (e) => run(e.payload)),
   onModel: (run: (model: Model) => void) => listen<Model>("model", (e) => run(e.payload)),
   onPicture: (run: (picture: { model: string; data: string }) => void) => listen<{ model: string; data: string }>("picture", (e) => run(e.payload)),
 };

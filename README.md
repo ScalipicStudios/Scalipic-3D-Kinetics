@@ -13,7 +13,7 @@ Uma biblioteca de modelos 3D feitos por IA. Descreves um objeto, juntas imagens 
 | Sistema | Ficheiro |
 |---|---|
 | **Windows** 10 e 11, 64 bits | [Scalipic-3D-Kinetics-Setup-Windows-x64.exe](https://github.com/ScalipicStudios/Scalipic-3D-Kinetics/releases/latest/download/Scalipic-3D-Kinetics-Setup-Windows-x64.exe) |
-| **Linux** 64 bits | [Scalipic-3D-Kinetics-Setup-Linux-x64.tar.gz](https://github.com/ScalipicStudios/Scalipic-3D-Kinetics/releases/latest/download/Scalipic-3D-Kinetics-Setup-Linux-x64.tar.gz) |
+| **Linux** 64 bits | [Scalipic-3D-Kinetics-Setup-Linux-x64.run](https://github.com/ScalipicStudios/Scalipic-3D-Kinetics/releases/latest/download/Scalipic-3D-Kinetics-Setup-Linux-x64.run) |
 
 O mesmo programa **instala, atualiza e desinstala**. Instala só para o teu utilizador e não pede administrador.
 
@@ -23,8 +23,12 @@ O mesmo programa **instala, atualiza e desinstala**. Instala só para o teu util
 
 **Linux.** Precisas do WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` em Debian e Ubuntu, `webkit2gtk4.1` em Fedora, `webkit2gtk-4.1` em Arch).
 
-    tar xzf Scalipic-3D-Kinetics-Setup-Linux-x64.tar.gz
-    ./scalipic-3d-kinetics-setup
+    chmod +x Scalipic-3D-Kinetics-Setup-Linux-x64.run
+    ./Scalipic-3D-Kinetics-Setup-Linux-x64.run
+
+### Atualizar
+
+A app procura versões novas quando abre e de 6 em 6 horas, e descarrega-as em segundo plano. Instala-as quando carregas em **Atualizar e reiniciar** ou quando fechas a app, nunca a meio de um modelo. Antes de instalar, confirma o ficheiro com o SHA-256 que o GitHub publica. Podes desligar isto em **Configurações** e procurar à mão.
 
 ### Desinstalar
 
@@ -99,7 +103,7 @@ A app encontra sozinha o Claude Code, ou indicas onde está. Também podes usar 
 
 ## Privacidade e segurança
 
-- O texto e as imagens vão para o Claude, ou para o fornecedor do programa que escolheres. A app não envia mais nada, e a telemetria do addon do Blender fica desligada.
+- O texto e as imagens vão para o Claude, ou para o fornecedor do programa que escolheres. Para procurar atualizações, a app pergunta ao GitHub qual é a última versão. Não envia mais nada, e a telemetria do addon do Blender fica desligada.
 - O Claude só pode observar, medir e correr scripts no Blender, e ler os agents e skills. Os scripts correm em modo seguro, sem ficheiros, programas ou rede.
 - A app abre um Blender próprio, numa porta própria. Não mexe noutro que tenhas aberto.
 
@@ -131,4 +135,4 @@ O instalador leva a app dentro dele, por isso constrói-se depois dela:
 | `src-tauri/defaults` | Os agents, skills e perfis que vêm com a app |
 | `installer` | O instalador e desinstalador |
 
-Cada tag `v*` cria uma versão nova com os downloads para Windows e Linux.
+Para publicar uma versão, muda o número em `package.json`, `src-tauri/tauri.conf.json` e nos dois `Cargo.toml`, e envia a tag com o mesmo número, como `v0.2.0`. O GitHub constrói, testa e põe os instaladores diretamente no release, e as apps instaladas atualizam-se.

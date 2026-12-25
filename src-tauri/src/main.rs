@@ -8,6 +8,7 @@ mod library;
 mod mcp;
 mod programs;
 mod settings;
+mod updates;
 
 use assistant::{Event, Order};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -20,6 +21,7 @@ use settings::{Kind, Mode, Settings};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use updates::Update;
 use tauri::{AppHandle, Emitter, Manager, State, ipc::Response};
 
 /// What is being made. One at a time: there is one Blender.
@@ -37,6 +39,7 @@ struct Studio {
     blender: Mutex<Option<Blender>>,
     /// Held while `model.json` is changed.
     writing: Mutex<()>,
+    update: Mutex<Update>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -474,6 +477,26 @@ fn restore_guide(studio: State<Studio>, kind: String, name: String) -> Result<()
     guides::restore(&studio.home, &kind, &name)
 }
 
+#[tauri::command]
+fn update_state(studio: State<Studio>) -> (&'static str, Update) {
+    (env!("CARGO_PKG_VERSION"), lock(&studio.update).clone())
+}
+
+#[tauri::command(async)]
+fn check_update(app: AppHandle) {
+    updates::check(&app);
+}
+
+#[tauri::command(async)]
+fn apply_update(app: AppHandle, studio: State<Studio>) -> Result<()> {
+    if lock(&studio.job).is_some() {
+        return Err("Há um modelo a ser feito. Atualiza quando acabar.".into());
+    }
+    updates::apply(&studio, true)?;
+    app.exit(0);
+    Ok(())
+}
+
 fn main() {
     // Started by the assistant as the MCP server of agents and skills.
     let mut args = std::env::args_os().skip(1);
@@ -486,19 +509,21 @@ fn main() {
                 Some(path) => path.into(),
                 None => app.path().document_dir()?.join("Scalipic 3D Kinetics"),
             };
-            let (job, blender, writing) = Default::default();
+            let (job, blender, writing, update) = Default::default();
             let home = match std::env::var_os("KINETICS_HOME") {
                 Some(path) => path.into(),
                 None => app.path().app_local_data_dir()?,
             };
             guides::install(&home)?;
-            app.manage(Studio { library: Library::open(root)?, home, job, blender, writing });
+            app.manage(Studio { library: Library::open(root)?, home, job, blender, writing, update });
+            updates::watch(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             setup, list_models, create_model, send_message, stop, model_file, open_in_blender, save_from_blender, open_folder, delete_model,
             send_to_engine, check_connection, get_settings, save_settings, find_programs, choose,
-            list_guides, read_guide, save_guide, delete_guide, restore_guide
+            list_guides, read_guide, save_guide, delete_guide, restore_guide,
+            update_state, check_update, apply_update
         ])
         .on_window_event(|window, event| {
             // Claude doesn't go on without the app. Blender stays, with whatever is in it.
@@ -508,7 +533,17 @@ fn main() {
                 programs::kill(pid);
             }
         })
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map(|app| {
+            app.run(|app, event| {
+                let studio = app.state::<Studio>();
+                if let tauri::RunEvent::Exit = event
+                    && Settings::load(&studio.home).updates
+                {
+                    let _ = updates::apply(&studio, false);
+                }
+            });
+        });
     if let Err(e) = done {
         eprintln!("{e}");
         std::process::exit(1);

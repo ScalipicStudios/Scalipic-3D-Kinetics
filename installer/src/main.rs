@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Installs Scalipic 3D Kinetics for the current user, and takes it away again. Needs no administrator.
 //! Without a window: `--silent [--dir <folder>]` and `--uninstall --silent`.
+//! Started by the app for a new version: `--update [--relaunch]`.
 
 mod system;
 
@@ -103,6 +104,26 @@ fn remove_programs(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// In the place of the version that is there. That one may still be closing.
+fn update() -> Result<()> {
+    let note = installed().ok_or("A app não está instalada.")?;
+    let desktop = note.shortcuts.len() > 1;
+    let mut done = install(&note.dir, desktop);
+    for _ in 0..30 {
+        if done.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        done = install(&note.dir, desktop);
+    }
+    done
+}
+
+fn start_app() -> Result<()> {
+    let note = installed().ok_or("A app não está instalada.")?;
+    std::process::Command::new(note.dir.join(PROGRAM)).current_dir(&note.dir).spawn().map(drop).map_err(|e| e.to_string())
+}
+
 fn uninstall(settings: bool, models: bool) -> Result<()> {
     let note = installed().ok_or("A app já não está instalada.")?;
     remove_programs(&note.dir)?;
@@ -111,6 +132,9 @@ fn uninstall(settings: bool, models: bool) -> Result<()> {
     if let Ok(path) = note_path() {
         let _ = fs::remove_file(&path);
         let _ = path.parent().map(fs::remove_dir);
+    }
+    if let Ok(home) = settings_dir() {
+        let _ = fs::remove_dir_all(home.join("updates"));
     }
     for (wanted, folder) in [(settings, settings_dir().ok()), (models, models_dir())] {
         if let Some(folder) = folder.filter(|f| wanted && f.exists()) {
@@ -185,8 +209,7 @@ fn open_link(link: String) -> Result<()> {
 
 #[tauri::command(async)]
 fn launch(app: tauri::AppHandle) -> Result<()> {
-    let note = installed().ok_or("A app não está instalada.")?;
-    std::process::Command::new(note.dir.join(PROGRAM)).current_dir(&note.dir).spawn().map_err(|e| e.to_string())?;
+    start_app()?;
     app.exit(0);
     Ok(())
 }
@@ -207,7 +230,12 @@ fn main() {
     if wants_uninstall() && system::step_aside(&args[1..]) {
         return;
     }
-    let done = if silent && wants_uninstall() {
+    let relaunch = args.iter().any(|a| a == "--relaunch");
+    // If a wanted update fails, the window opens, where the user can try again.
+    let updated = args.iter().any(|a| a == "--update").then(update).filter(|done| done.is_ok() || !relaunch);
+    let done = if let Some(updated) = updated {
+        updated.and_then(|()| if relaunch { start_app() } else { Ok(()) })
+    } else if silent && wants_uninstall() {
         uninstall(false, false)
     } else if silent {
         let dir = args.iter().position(|a| a == "--dir").and_then(|i| args.get(i + 1)).map(PathBuf::from);

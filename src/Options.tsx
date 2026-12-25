@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type Found, type Program, type ProgramKind, type Settings } from "./api";
 import { PathField } from "./Connections";
+import { Updates } from "./Updates";
 
 const programs: { kind: ProgramKind; name: string; about: string }[] = [
   { kind: "claude", name: "Claude Code", about: "Usa a tua conta Claude. Nunca usa API keys." },
@@ -19,9 +20,8 @@ export function Options({ onChange }: { onChange: () => void }) {
   const detect = useCallback(() => { setFound(undefined); void api.findPrograms().then(setFound); }, []);
   useEffect(() => { void api.settings().then(setSettings); detect(); void check(); }, [check, detect]);
 
-  const change = async (part: Partial<Program>) => {
-    if (!settings) return;
-    const next = { ...settings, program: { ...settings.program, ...part } };
+  const change = (part: Partial<Program>) => settings && save({ ...settings, program: { ...settings.program, ...part } });
+  const save = async (next: Settings) => {
     setSettings(next);
     try { await api.saveSettings(next); await check(); onChange(); } catch (e) { setProblems([String(e)]); }
   };
@@ -60,6 +60,7 @@ export function Options({ onChange }: { onChange: () => void }) {
       {problems?.map((p) => <p key={p} className="problem" role="alert">{p}</p>)}
       {problems?.length === 0 && <p className="fine">Está tudo pronto para modelar.</p>}
       {folder && <p className="note">Os modelos ficam em {folder}</p>}
+      <Updates on={settings.updates} onSwitch={(updates) => save({ ...settings, updates })} />
     </div>
   );
 }

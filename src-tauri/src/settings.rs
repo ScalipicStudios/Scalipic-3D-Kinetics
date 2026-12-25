@@ -53,6 +53,8 @@ pub struct Settings {
     pub unity: Connection,
     pub unreal: Connection,
     pub godot: Connection,
+    /// Look for new versions of the app, and install them when it closes.
+    pub updates: bool,
 }
 
 impl Default for Settings {
@@ -64,6 +66,7 @@ impl Default for Settings {
             unity: engine("http://127.0.0.1:8080/mcp"),
             unreal: engine("http://127.0.0.1:8000/mcp"),
             godot: engine("npx -y @coding-solo/godot-mcp"),
+            updates: true,
         }
     }
 }
