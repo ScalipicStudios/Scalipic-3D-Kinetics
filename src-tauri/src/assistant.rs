@@ -1,7 +1,7 @@
 //! One message to the assistant: Claude Code, or another program the user chose. It has the tools of Blender,
 //! the agents and skills, and no others.
 
-use crate::guides;
+use crate::{guides, kit};
 use crate::library::{Result, image_type};
 use crate::programs::{self, command};
 use crate::settings::{Kind, Program};
@@ -13,7 +13,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Not among them: what costs money, downloads things or changes the add-on.
-const TOOLS: [&str; 5] = ["blender/get_scene_info", "blender/execute_blender_code", "blender/look", "guides/load_agent", "guides/load_skill"];
+const TOOLS: [&str; 7] = [
+    "blender/get_scene_info", "blender/execute_blender_code", "blender/look",
+    "guides/load_agent", "guides/load_skill", "guides/add_human", "guides/add_material",
+];
 const RULES: &str = include_str!("../scripts/rules.md");
 
 pub enum Event {
@@ -93,8 +96,9 @@ fn signed_in(status: &Value) -> Result<()> {
     }
 }
 
-pub fn has_uvx() -> bool {
-    programs::find("uvx").is_some()
+/// Whether there is something that starts the MCP server of Blender.
+pub fn has_server(home: &Path) -> bool {
+    kit::server(home).is_some()
 }
 
 pub struct Order<'a> {
@@ -114,11 +118,11 @@ pub fn run(order: &Order, started: impl FnOnce(u32), mut on: impl FnMut(Event)) 
     let program = order.program;
     let other = program.kind == Kind::OpenCode;
     let rules = format!("{RULES}{}", guides::prompt(order.home, order.profile));
-    let uvx = programs::find("uvx").ok_or("Falta instalar o uv, que abre o MCP do Blender.")?.to_string_lossy().into_owned();
     let port = order.port.to_string();
     // Scripts of the assistant get no files, processes or network, and nothing is reported elsewhere.
     let env = json!({"BLENDER_MCP_SAFE_MODE": "1", "BLENDER_MCP_DISABLE_TELEMETRY": "1", "BLENDER_PORT": port});
-    let blender = [uvx.as_str(), "mcp-for-blender", "--port", &port];
+    let mut blender = kit::server(order.home).ok_or("Falta o servidor MCP do Blender. A app instala-o com o Blender portátil.")?;
+    blender.extend(["--port".into(), port.clone()]);
     let this = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
     let home = order.home.to_string_lossy();
     let guides = [this.as_str(), "--guides", &home];
@@ -311,6 +315,8 @@ fn step(tool: &str, input: &Value) -> String {
         "get_scene_info" => "A medir a cena".into(),
         "load_agent" => format!("Agente: {name}"),
         "load_skill" => format!("Skill: {name}"),
+        "add_human" => format!("A criar a pessoa: {name}"),
+        "add_material" => format!("Material: {name}"),
         "execute_blender_code" => {
             let code = input["code"].as_str().unwrap_or_default();
             let first = code.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();

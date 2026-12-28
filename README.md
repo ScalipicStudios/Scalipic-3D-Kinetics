@@ -44,12 +44,19 @@ Os teus modelos e configurações ficam, a não ser que marques o contrário. O 
 
 ## O que precisas
 
-O instalador diz-te o que falta e onde o obter.
+Só uma coisa, e o instalador diz-te se falta:
 
-- **[Blender](https://www.blender.org/download/)**. A app foi feita e testada com o 5.3.
-- **[MCP for Blender](https://mcp-for-blender.com/)**, o addon que liga o Claude ao Blender.
 - **[Claude Code](https://claude.com/claude-code)**, com sessão iniciada: `claude auth login`. Os modelos contam para os limites do teu plano. Com o Claude Code, a app **nunca usa API keys**.
-- **[uv](https://docs.astral.sh/uv/)**, que abre o servidor MCP.
+
+### O Blender vem com a app
+
+Quando abres a app pela primeira vez, ela prepara sozinha um [Blender 5.3.1](https://www.blender.org/) portátil. Precisa de internet, descarrega cerca de 430 MB e ocupa cerca de 1,1 GB (2 GB livres durante a instalação). Traz já ligado:
+
+- o addon [MCP for Blender](https://mcp-for-blender.com/), que liga o Claude ao Blender, com a telemetria desligada;
+- o servidor MCP da mesma versão, que corre no Python do próprio Blender. Não precisas de instalar Python nem uv;
+- a exportação glTF e FBX.
+
+Tudo vem das páginas oficiais (blender.org e PyPI), em versões fixas, e a app confirma cada ficheiro pela sua impressão digital. Se a ligação cair, continua de onde parou. Fica na pasta de dados da app, com configurações próprias: um Blender que já tenhas não é alterado. Para usar o teu, indica onde está em *MCP Connections*.
 
 ## Usar
 
@@ -64,17 +71,23 @@ O instalador diz-te o que falta e onde o obter.
 
 | Perfil | Para quê |
 |---|---|
-| **AAA** | Pronto para jogo: malha otimizada, UVs e materiais PBR |
+| **AAA** | Qualidade de jogo AAA: detalhe rico, desgaste real e texturas PBR em 4K |
 | **Realistic** | Fiel ao objeto real: medidas, detalhe fino e marcas de uso |
 | **Cartoon** | Formas exageradas e redondas, cores vivas, pouco detalhe |
 | **Anime** | Silhueta limpa, cores planas em dois tons e contorno |
 | **3D Impress** | Para imprimir: STL em milímetros, e a app verifica se a malha está fechada, sem partes soltas e com base plana |
 
-A app não mede a espessura das paredes: confirma-a no teu slicer. Podes mudar os perfis ou criar os teus. No início do texto, `shading: toon` mostra o modelo em dois tons e `export: stl` cria o STL.
+A app não mede a espessura das paredes: confirma-a no teu slicer. Podes mudar os perfis ou criar os teus. No início do texto, `shading: toon` mostra o modelo em dois tons, `export: stl` cria o STL e `textures: 4096` diz o tamanho das texturas (0 desliga-as).
+
+### Pessoas, materiais e texturas
+
+- **Pessoas** partem de um corpo humano já modelado, com rosto, mãos e unhas. O Claude escolhe altura, pele, olhos, cabelo, traços do rosto e roupa, e modela o equipamento por cima.
+- **Materiais** vêm em camadas, com variação, arestas gastas, sujidade e relevo: metal, tinta, borracha, madeira, tecido, couro, pedra e outros.
+- **Texturas**: ao guardar, a app converte os materiais em imagens (cor, normal, rugosidade, metal e oclusão). Vão dentro do GLB e do FBX, e ficam também na pasta `textures` do modelo. Demora de um a poucos minutos.
 
 ### Agents e Skills
 
-São a equipa que trabalha em cada modelo: direção de arte, artistas, técnica, texturas e controlo de qualidade. Todos os que lá estão entram em todas as sessões. Podes ler, mudar, criar, apagar e repor os originais.
+São a equipa que trabalha em cada modelo: direção de arte, artistas, técnica, texturas e controlo de qualidade. Todos os que lá estão entram em todas as sessões. Podes ler, mudar, criar, apagar e repor os originais. Quando a app se atualiza, renova os que não mudaste e deixa os teus como estão.
 
 ![Agents](docs/agents.png)
 
@@ -103,15 +116,15 @@ A app encontra sozinha o Claude Code, ou indicas onde está. Também podes usar 
 
 ## Privacidade e segurança
 
-- O texto e as imagens vão para o Claude, ou para o fornecedor do programa que escolheres. Para procurar atualizações, a app pergunta ao GitHub qual é a última versão. Não envia mais nada, e a telemetria do addon do Blender fica desligada.
-- O Claude só pode observar, medir e correr scripts no Blender, e ler os agents e skills. Os scripts correm em modo seguro, sem ficheiros, programas ou rede.
+- O texto e as imagens vão para o Claude, ou para o fornecedor do programa que escolheres. Para procurar atualizações, a app pergunta ao GitHub qual é a última versão, e o Blender portátil vem de blender.org e do PyPI. Não envia mais nada, e a telemetria do addon do Blender fica desligada.
+- O Claude só pode observar, medir e correr scripts no Blender, ler os agents e skills, e usar as ferramentas da app para pessoas e materiais. Os scripts correm em modo seguro, sem ficheiros, programas ou rede.
 - A app abre um Blender próprio, numa porta própria. Não mexe noutro que tenhas aberto.
 
 ## Limites
 
 - Faz um modelo de cada vez.
-- Texturas procedurais do Blender ficam no `.blend`, mas perdem-se no GLB e no FBX.
-- Personagens e formas orgânicas são mais difíceis e podem precisar de várias alterações.
+- As pessoas vêm em pose A e sem esqueleto para animar.
+- Animais e criaturas são modelados de raiz e podem precisar de várias alterações.
 - A versão Linux é construída e testada automaticamente, mas ainda não foi usada com o Blender e o Claude.
 
 ## Desenvolver
@@ -131,8 +144,14 @@ O instalador leva a app dentro dele, por isso constrói-se depois dela:
 |---|---|
 | `src` | A interface, em React e three.js |
 | `src-tauri/src` | A app, em Rust e Tauri |
+| `src-tauri/src/kit.rs` | Prepara o Blender portátil. As versões e impressões digitais estão aí e em `scripts/server.txt` |
 | `src-tauri/scripts` | O que corre no Blender, e `rules.md`, as regras dadas ao Claude |
 | `src-tauri/defaults` | Os agents, skills e perfis que vêm com a app |
+| `src-tauri/people` | O corpo humano de base, e o script que o faz |
 | `installer` | O instalador e desinstalador |
 
 Para publicar uma versão, muda o número em `package.json`, `src-tauri/tauri.conf.json` e nos dois `Cargo.toml`, e envia a tag com o mesmo número, como `v0.2.0`. O GitHub constrói, testa e põe os instaladores diretamente no release, e as apps instaladas atualizam-se.
+
+## Créditos
+
+O corpo humano de base vem das [Human Base Meshes](https://www.blender.org/download/demo-files/) do Blender Studio, de Dan Ulrich, em domínio público (CC0).

@@ -3,6 +3,7 @@ name: 3d-print
 title: 3D Impress
 description: Para imprimir em 3D. Malha fechada, base plana e ficheiro STL.
 export: stl
+textures: 0
 ---
 
 # 3D print

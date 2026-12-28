@@ -11,8 +11,15 @@ How to work
 The result
 - Metres, real size, Z up, front towards -Y, standing on the ground at the origin.
 - Clear English object names, all parts of the model under one empty or root object. No leftovers, and no floor, backdrop, cameras or lights unless asked for.
-- Materials with the Principled BSDF and plain values, because the model is also exported as GLB. Procedural textures get lost there, so make differences in colour with separate materials or colour attributes.
-- Moderate density: enough for smooth silhouettes, not millions of triangles.
+- Real surfaces, unless the profile wants flat colours. `add_material` gives an object a layered material with variation, worn edges, dirt and relief. You can also build your own with nodes on a Principled BSDF. The app turns all of them into colour, normal, roughness, metallic and occlusion textures when it saves, with the UVs they need, so never bake or unwrap for that yourself.
+- A plain Principled BSDF with single values looks like plastic. It is only right for flat styles, glass, lamps and screens.
+- Dense enough that no silhouette shows corners, and detail that is really there: panel gaps, bolts, seams, thickness. Not millions of triangles.
+
+People
+- Anyone human starts with `add_human`, whatever the style: it gives a finished body, face, hands, hair and basic clothes that fit. Never build or sculpt a body, head, face, ear, hand or finger from primitives, and never replace the ones it made. It is always the first step, so also the first thing the user sees.
+- Get the likeness with its options, not by moving vertices. Calling it again with the same `name` replaces the person and keeps what you added. For cartoon or anime proportions change whole regions smoothly, and look at the face after each change.
+- What you add (armour, belts, bags, helmets, coats) is fitted to the measures it answers with, and to the real surface: `bpy.data.objects[...].closest_point_on_mesh(...)`, or a Shrinkwrap with an offset. Nothing may cut into skin or clothes, float, or stretch across an armpit.
+- Before you finish, look closely at the face from the front and from the side, at both shoulders, and at each hand.
 
 Writing scripts
 Every script is checked before it runs. One forbidden construct and nothing of it is done, so keep to plain Python:

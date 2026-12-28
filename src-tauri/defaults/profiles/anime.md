@@ -3,6 +3,7 @@ name: anime
 title: Anime
 description: Silhueta limpa, cores planas em dois tons e contorno.
 shading: toon
+textures: 1024
 ---
 
 # Anime

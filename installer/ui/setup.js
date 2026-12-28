@@ -56,6 +56,7 @@ function donePage(info) {
     el("ul", {}, ...info.needs.map((n) => el("li", { className: n.found ? "found" : "" },
       el("span", {}, el("strong", { textContent: n.name }), el("span", { className: "note", textContent: `, ${n.why}` })),
       n.found ? el("span", { className: "note", textContent: "Encontrado" }) : button("Obter", () => invoke("open_link", { link: n.link }), "link")))),
+    el("p", { className: "note", textContent: "O Blender portátil, com o addon e o servidor MCP, vem com a app. Ela descarrega-o quando a abres pela primeira vez: cerca de 430 MB." }),
     el("footer", {},
       missing ? button("Verificar outra vez", (e) => run(e, "A verificar…", async () => donePage(await invoke("info"))), "left") : null,
       button("Fechar", () => invoke("close")),

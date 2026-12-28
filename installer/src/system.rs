@@ -18,21 +18,6 @@ pub fn has(program: &str) -> bool {
     places.iter().any(|p| names.iter().any(|n| p.join(n).is_file()))
 }
 
-fn folders(base: &Path) -> Vec<PathBuf> {
-    fs::read_dir(base).into_iter().flatten().flatten().map(|e| e.path()).collect()
-}
-
-/// The add-on in the folders of any Blender version of this user.
-pub fn has_addon() -> bool {
-    let Some(base) = dirs::config_dir() else { return false };
-    let base = if cfg!(windows) { base.join("Blender Foundation").join("Blender") } else { base.join("blender") };
-    let places = folders(&base).into_iter().flat_map(|v| {
-        let extensions = folders(&v.join("extensions"));
-        std::iter::once(v.join("scripts").join("addons")).chain(extensions)
-    });
-    places.flat_map(|p| folders(&p)).any(|p| p.file_name().is_some_and(|n| n.to_string_lossy().replace('_', "").contains("blendermcp")))
-}
-
 #[cfg(windows)]
 mod only {
     use super::*;
@@ -41,11 +26,6 @@ mod only {
 
     const NO_WINDOW: u32 = 0x0800_0000;
     const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Scalipic3DKinetics";
-
-    pub fn has_blender() -> bool {
-        let base = PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join("Blender Foundation");
-        folders(&base).iter().any(|p| p.join("blender.exe").is_file())
-    }
 
     pub fn make_program(_: &Path) -> io::Result<()> {
         Ok(())
@@ -141,13 +121,6 @@ mod only {
 mod only {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
-
-    pub fn has_blender() -> bool {
-        let home = dirs::home_dir().unwrap_or_default();
-        has("blender") || [PathBuf::from("/opt"), home].iter().flat_map(|p| folders(p)).any(|p| {
-            p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("blender")) && p.join("blender").is_file()
-        })
-    }
 
     pub fn make_program(path: &Path) -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))

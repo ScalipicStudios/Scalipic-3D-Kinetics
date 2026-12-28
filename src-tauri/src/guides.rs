@@ -5,6 +5,8 @@ use crate::library::Result;
 use include_dir::{Dir, include_dir};
 use serde::Serialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -23,17 +25,47 @@ pub struct Guide {
     pub original: bool,
 }
 
-/// Puts the ones of the app in place, the first time.
+/// The bodies that `add_human` starts from.
+static PEOPLE: &[u8] = include_bytes!("../people/people.blend");
+
+/// Puts the ones of the app in place. A new version of the app also brings new versions of them, but what the user
+/// changed or deleted stays as they left it.
 pub fn install(home: &Path) -> Result<()> {
+    let note = home.join("defaults.json");
+    // Before 0.4 nothing was noted. What came with the app until then is in this list.
+    let known = fs::read_to_string(&note).unwrap_or_else(|_| include_str!("guides_0.3.json").into());
+    let known: BTreeMap<String, String> = serde_json::from_str(&known).unwrap_or_default();
+    let mut now = BTreeMap::new();
     for kind in ["agents", "skills", "profiles"] {
-        if !home.join(kind).exists() {
-            fs::create_dir_all(home.join(kind)).map_err(|e| e.to_string())?;
-            for entry in DEFAULTS.get_dir(kind).into_iter().flat_map(|d| d.entries()) {
-                put(home, entry)?;
+        let first = !home.join(kind).exists();
+        fs::create_dir_all(home.join(kind)).map_err(|e| e.to_string())?;
+        for file in all_files(DEFAULTS.get_dir(kind).ok_or("Faltam ficheiros na app.")?) {
+            let (path, place) = (slashes(file.path()), home.join(file.path()));
+            let untouched = match fs::read(&place) {
+                Ok(have) => known.get(&path) == Some(&mark(&have)),
+                Err(_) => first || !known.contains_key(&path),
+            };
+            if untouched {
+                place.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&place, file.contents())).map_err(|e| e.to_string())?;
             }
+            now.insert(path, mark(file.contents()));
         }
     }
-    Ok(())
+    let people = home.join("people.blend");
+    if fs::metadata(&people).map_or(0, |m| m.len()) != PEOPLE.len() as u64 {
+        fs::write(people, PEOPLE).map_err(|e| e.to_string())?;
+    }
+    fs::write(note, json!(now).to_string()).map_err(|e| e.to_string())
+}
+
+fn all_files<'a>(dir: &'a Dir<'a>) -> Vec<&'a include_dir::File<'a>> {
+    dir.files().chain(dir.dirs().flat_map(all_files)).collect()
+}
+
+/// The same for a text whether its lines end as in Windows or not.
+fn mark(contents: &[u8]) -> String {
+    let plain: Vec<u8> = contents.iter().copied().filter(|b| *b != b'\r').collect();
+    format!("{:x}", Sha256::digest(plain))
 }
 
 fn put(home: &Path, entry: &include_dir::DirEntry) -> Result<()> {
@@ -126,10 +158,10 @@ fn field(text: &str, name: &str) -> String {
     all.join(" ").trim_matches('"').into()
 }
 
-/// What `finish.py` does besides, for a profile: its picture in steps of light, and an STL.
+/// What `finish.py` does besides, for a profile: its picture in steps of light, an STL, and how large its images get.
 pub fn extras(home: &Path, profile: Option<&str>) -> Value {
     let text = profile.and_then(|p| read(home, "profiles", p).ok()).unwrap_or_default();
-    json!({"toon": field(&text, "shading") == "toon", "print": field(&text, "export") == "stl"})
+    json!({"toon": field(&text, "shading") == "toon", "print": field(&text, "export") == "stl", "textures": field(&text, "textures").parse().unwrap_or(2048)})
 }
 
 /// What Claude is told about them. All of them belong to every session: the user doesn't pick.
@@ -150,6 +182,14 @@ pub fn prompt(home: &Path, profile: Option<&str>) -> String {
         text += &format!("\n\nProfile\nThe user chose this look and purpose for the model. It decides what the whole team aims for. Where it disagrees with an agent, a skill or the rules about the result, the profile wins; what the user writes wins over all.\n\n<profile>\n{profile}\n</profile>");
     }
     text
+}
+
+/// The tools that build something in the Blender of the app, with its own scripts.
+fn build(home: &Path, tool: &str, input: &Value) -> Result<String> {
+    let script = if tool == "add_human" { include_str!("../scripts/human.py") } else { include_str!("../scripts/surfaces.py") };
+    let blender = crate::blender::Blender::again(home).ok_or("Blender isn't open.")?;
+    let said = blender.make(script, input, &home.join("people.blend"))?;
+    said.lines().find_map(|l| l.strip_prefix("KINETICS ")).map(Into::into).ok_or_else(|| "Blender didn't say what it made.".into())
 }
 
 fn load(home: &Path, tool: &str, input: &Value) -> Result<String> {
@@ -196,6 +236,61 @@ pub fn serve(home: &Path) {
     }
 }
 
+const HUMAN: &str = "Puts a finished realistic person in the scene: real anatomy with face, ears, hands, fingers and nails, skin with pores, eyes, brows, lashes, hair and clothes that fit. \
+Stands on the ground at the origin in an A-pose, front towards -Y. Always start people from this, never model a body, face or hands yourself. \
+It answers with the names of the objects, the width and depth of the body at several heights to fit equipment to, and those objects can be used as a base for more clothes. Calling it again with the same `name` replaces that person and keeps what you added to it, so correct a face that way.";
+const MATERIAL: &str = "Gives objects a realistic layered material: variation, worn edges, scratches, dirt in the corners, relief, all in real size. The app turns it into textures for the export. \
+Calling it again with the same `name` replaces that material everywhere.";
+
+fn human() -> Value {
+    let part = |text: &str| json!({"type": "number", "minimum": -1, "maximum": 1, "description": text});
+    json!({"type": "object", "properties": {
+        "name": {"type": "string", "description": "English, starts all object names"},
+        "sex": {"type": "string", "enum": ["male", "female"]},
+        "height": {"type": "number", "description": "Metres"},
+        "skin": {"type": "number", "minimum": 0, "maximum": 1, "description": "0 very light, 0.5 olive to brown, 1 very dark"},
+        "eyes": {"type": "string", "description": "brown, dark, hazel, green, blue, grey or #rrggbb"},
+        "hair": {"type": "string", "enum": ["none", "buzz", "short", "medium", "long"]},
+        "hair_color": {"type": "string", "description": "black, dark brown, brown, light brown, blond, red, grey, white or #rrggbb"},
+        "hair_direction": {"type": "string", "enum": ["forward", "back", "left", "right", "part"]},
+        "hair_length": {"type": "number", "description": "Metres, instead of the usual length of the style"},
+        "hair_messy": {"type": "number", "minimum": 0, "maximum": 1},
+        "beard": {"type": "number", "minimum": 0, "maximum": 1, "description": "Stubble, 0 is shaved"},
+        "shape": {"type": "object", "description": "Face and build, each from -1 to 1, 0 is average. Use several, so that people differ.", "additionalProperties": false, "properties": {
+            "Jaw width": part("narrow to wide"), "Chin length": part("short to long"), "Chin forward": part("receding to strong"),
+            "Cheekbones": part("flat to marked"), "Cheeks full": part("hollow to round"), "Nose width": part("narrow to wide"),
+            "Nose length": part("short to long"), "Nose size": part("small to large"), "Nose bridge": part("low to high"),
+            "Lips full": part("thin to full"), "Mouth width": part("narrow to wide"), "Brow heavy": part("light to heavy"),
+            "Eyes open": part("half closed to wide open, relaxed is -0.4"), "Forehead high": part("low to high"), "Ears out": part("close to standing out"),
+            "Neck thick": part("slender to thick"), "Shoulders wide": part("narrow to wide"), "Weight": part("lean to heavy"),
+        }},
+        "clothes": {"type": "array", "description": "Without it only underwear. They come finished at the neck and the feet: a tshirt with a knitted band, a shirt with a folded collar and buttons, a jacket with a stand-up collar and a zip, shoes and boots with sole, heel and laces. Equipment, belts, armour, coats and dresses are yours to model over it.", "items": {"type": "object", "properties": {
+            "kind": {"type": "string", "enum": ["underwear", "sports_top", "tank_top", "tshirt", "shirt", "jacket", "trousers", "shorts", "socks", "shoes", "boots", "gloves"]},
+            "color": {"type": "string", "description": "#rrggbb"},
+            "surface": {"type": "string", "description": "fabric or leather, or another surface of add_material"},
+            "loose": {"type": "number", "minimum": 0.5, "maximum": 3, "description": "1 is a usual fit"},
+            "wear": {"type": "number", "minimum": 0, "maximum": 1}, "dirt": {"type": "number", "minimum": 0, "maximum": 1},
+            "laces": {"type": "boolean", "description": "Shoes and boots have eyelets and tied laces, false for a plain slip-on"},
+            "laces_color": {"type": "string", "description": "#rrggbb"},
+        }, "required": ["kind"]}},
+    }, "required": ["name", "sex"]})
+}
+
+fn material() -> Value {
+    json!({"type": "object", "properties": {
+        "objects": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Names of the objects that get it"},
+        "name": {"type": "string", "description": "English name of the material, for example Paint_Green"},
+        "surface": {"type": "string", "enum": ["metal", "painted_metal", "plastic", "rubber", "wood", "fabric", "leather", "stone", "concrete", "ground", "ceramic", "glass"]},
+        "color": {"type": "string", "description": "#rrggbb of the clean surface"},
+        "wear": {"type": "number", "minimum": 0, "maximum": 1, "description": "Edges and scratches, usually 0.35"},
+        "dirt": {"type": "number", "minimum": 0, "maximum": 1, "description": "Corners and stains, rust on metal, usually 0.35"},
+        "roughness": {"type": "number", "minimum": 0, "maximum": 1, "description": "Average, instead of the usual one"},
+        "scale": {"type": "number", "description": "Size of the pattern, 1 is real size"},
+        "grain": {"type": "string", "enum": ["x", "y", "z"], "description": "World axis that wood grain and brushed metal run along"},
+        "slot": {"type": "integer", "minimum": 0, "description": "Only this material slot, to use several on one object"},
+    }, "required": ["objects", "name", "surface"]})
+}
+
 fn answer(home: &Path, message: &Value) -> Option<Value> {
     let id = message.get("id")?;
     let name = json!({"type": "string", "description": "Name from the list"});
@@ -211,10 +306,14 @@ fn answer(home: &Path, message: &Value) -> Option<Value> {
              "inputSchema": {"type": "object", "properties": {"name": name}, "required": ["name"]}},
             {"name": "load_skill", "description": "The text of a skill, or one of its files.", "annotations": {"readOnlyHint": true},
              "inputSchema": {"type": "object", "properties": {"name": name, "file": {"type": "string", "description": "A file of the skill, if not its text"}}, "required": ["name"]}},
+            {"name": "add_human", "description": HUMAN, "inputSchema": human()},
+            {"name": "add_material", "description": MATERIAL, "inputSchema": material()},
         ]}),
         "tools/call" => {
             let params = &message["params"];
-            let done = load(home, params["name"].as_str().unwrap_or_default(), &params["arguments"]);
+            let tool = params["name"].as_str().unwrap_or_default();
+            let work = if tool.starts_with("add_") { build } else { load };
+            let done = work(home, tool, &params["arguments"]);
             json!({"isError": done.is_err(), "content": [{"type": "text", "text": done.unwrap_or_else(|e| e)}]})
         }
         _ => return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Unknown method"}})),
@@ -250,8 +349,34 @@ mod tests {
         assert!(call("load_agent", json!({"name": "mine"})).1.contains("Be playful"));
         assert_eq!(list(&home, "profiles").len(), 5);
         assert!(prompt(&home, Some("cartoon")).contains("Exaggerate") && !prompt(&home, None).contains("Exaggerate"));
-        assert_eq!(extras(&home, Some("3d-print")), json!({"toon": false, "print": true}));
-        assert_eq!(extras(&home, Some("anime")), json!({"toon": true, "print": false}));
+        assert_eq!(extras(&home, Some("3d-print")), json!({"toon": false, "print": true, "textures": 0}));
+        assert_eq!(extras(&home, Some("anime")), json!({"toon": true, "print": false, "textures": 1024}));
+        assert_eq!(extras(&home, Some("aaa"))["textures"], 4096);
+        assert!(call("add_human", json!({"name": "A", "sex": "male"})).1.contains("Blender isn't open"));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_new_version_renews_only_what_the_user_left_alone() {
+        let home = std::env::temp_dir().join(format!("kinetics-renew-{}", crate::library::now()));
+        install(&home).unwrap();
+        let [aaa, realistic, anime] = ["aaa", "realistic", "anime"].map(|n| home.join(format!("profiles/{n}.md")));
+        let new = fs::read_to_string(&aaa).unwrap();
+        // As an earlier version left it: one text from then, one changed by the user, one deleted.
+        fs::write(&aaa, "old\r\ntext").unwrap();
+        fs::write(&realistic, "mine").unwrap();
+        fs::remove_file(&anime).unwrap();
+        let note = home.join("defaults.json");
+        let mut known: BTreeMap<String, String> = serde_json::from_str(&fs::read_to_string(&note).unwrap()).unwrap();
+        known.insert("profiles/aaa.md".into(), mark(b"old\ntext"));
+        fs::write(&note, json!(known).to_string()).unwrap();
+        for _ in 0..2 {
+            install(&home).unwrap();
+            assert_eq!(fs::read_to_string(&aaa).unwrap(), new);
+            assert_eq!(fs::read_to_string(&realistic).unwrap(), "mine");
+            assert!(!anime.exists());
+        }
+        assert_eq!(fs::read(home.join("people.blend")).unwrap().len(), PEOPLE.len());
         fs::remove_dir_all(home).unwrap();
     }
 }

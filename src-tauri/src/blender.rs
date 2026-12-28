@@ -20,10 +20,13 @@ pub struct Blender {
 
 const NOTE: &str = "blender.json";
 
-/// The one the user chose, or the newest in the usual place.
-pub fn find(chosen: &str) -> Option<PathBuf> {
+/// The one the user chose, the one of the app, or the newest in the usual place.
+pub fn find(chosen: &str, scripts: &Path) -> Option<PathBuf> {
     if !chosen.trim().is_empty() {
         return Some(PathBuf::from(chosen.trim())).filter(|p| p.is_file());
+    }
+    if let Some(own) = crate::kit::blender(scripts) {
+        return Some(own);
     }
     if let Some(files) = std::env::var_os("ProgramFiles").filter(|_| cfg!(windows)) {
         return newest(&PathBuf::from(files).join("Blender Foundation"), "blender.exe");
@@ -52,6 +55,9 @@ impl Blender {
             command.arg(file);
         }
         command.arg("--python").arg(script).env("KINETICS_PORT", port.to_string());
+        if let Some(addons) = crate::kit::addons(scripts) {
+            command.env("KINETICS_ADDONS", addons);
+        }
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         crate::programs::apart(&mut command);
         let mut child = command.spawn().map_err(|e| format!("Não consegui abrir o Blender: {e}"))?;
@@ -96,6 +102,17 @@ impl Blender {
         crate::programs::kill(self.pid);
     }
 
+    /// One of the scripts that build something Claude asked for.
+    pub fn make(&self, script: &str, input: &Value, people: &Path) -> Result<String> {
+        // Inside r'''…''', where only a quote could end the text.
+        let text = |v: &Value| v.to_string().replace('\'', "\\u0027");
+        let code = script
+            .replace("# __MATERIALS__", include_str!("../scripts/materials.py"))
+            .replace("__FILE__", &text(&json!(people)))
+            .replace("__INPUT__", &text(input));
+        self.run(&code, 180)
+    }
+
     /// Runs one of the app's own scripts and returns what it printed.
     fn run(&self, code: &str, seconds: u64) -> Result<String> {
         let failed = |e: std::io::Error| format!("O Blender não respondeu: {e}");
@@ -131,7 +148,9 @@ impl Blender {
             problems: Vec<String>,
         }
         let place = serde_json::to_string(&folder.to_string_lossy()).map_err(|e| e.to_string())?;
-        let said = self.run(&include_str!("../scripts/finish.py").replace("__FOLDER__", &place).replace("__EXTRAS__", &extras.to_string()), 600)?;
+        let script = include_str!("../scripts/finish.py").replace("# __BAKE__", include_str!("../scripts/bake.py"));
+        let script = script.replace("__FOLDER__", &place).replace("__EXTRAS__", &extras.to_string());
+        let said = self.run(&script, 900)?;
         let line = said.lines().find_map(|l| l.strip_prefix("KINETICS ")).ok_or("O Blender não disse o que guardou.")?;
         let report: Report = serde_json::from_str(line).map_err(|e| e.to_string())?;
         Ok((report.stats.parts > 0).then_some((report.stats, report.problems)))

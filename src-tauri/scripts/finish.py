@@ -133,9 +133,16 @@ def draw_flat(material):
     return undo
 
 
+# __BAKE__
+
 bpy.ops.wm.save_as_mainfile(filepath=path("model.blend"))
 
+restore = []
 if parts:
+    try:
+        parts, restore = bake(parts, EXTRAS["textures"], FOLDER, report["problems"])
+    except Exception as e:
+        report["problems"].append(f"Textures: {e}")
     try:
         bpy.ops.export_scene.gltf(
             filepath=path("model.glb"), export_format="GLB", export_apply=True,
@@ -158,13 +165,15 @@ if parts:
         except Exception as e:
             report["problems"].append(f"STL: {e}")
 
+    for change in swaps:
+        change()
     # For Unity and Unreal: Z up and front as in Blender, textures inside.
     try:
         bpy.ops.export_scene.fbx(
             filepath=path("model.fbx"), use_visible=True, object_types={"EMPTY", "ARMATURE", "MESH", "OTHER"},
             use_mesh_modifiers=True, mesh_smooth_type="FACE", global_scale=1.0, apply_unit_scale=True,
             apply_scale_options="FBX_SCALE_ALL", axis_forward="Y", axis_up="Z", bake_space_transform=False,
-            bake_anim=False, path_mode="COPY", embed_textures=True,
+            bake_anim=any(o.animation_data and o.animation_data.action for o in bpy.context.scene.objects), path_mode="COPY", embed_textures=True,
         )
     except Exception as e:
         report["problems"].append(f"FBX: {e}")
@@ -223,4 +232,6 @@ if parts:
         for where, thing in made:
             where.remove(thing)
 
+for back in restore:
+    back()
 print("KINETICS " + json.dumps(report))

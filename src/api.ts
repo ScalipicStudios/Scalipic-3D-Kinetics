@@ -24,6 +24,8 @@ export type Mode = "auto" | "manual" | "off";
 export type Connection = { mode: Mode; server: string; project: string };
 export type EngineId = "unity" | "unreal" | "godot";
 export type Settings = { program: Program; blender: Connection } & Record<EngineId, Connection> & { updates: boolean };
+/** The Blender that belongs to the app. */
+export type Kit = { state: "ready" } | { state: "working"; text: string; percent: number | null } | { state: "failed"; text: string };
 export type Update = { state: "idle" | "checking" | "current" } | { state: "downloading" | "ready"; version: string } | { state: "failed"; text: string };
 export type State = { state: "connected" | "waiting" | "missing" | "off"; text: string };
 
@@ -51,6 +53,9 @@ export const api = {
   saveGuide: (kind: GuideKind, name: string, text: string) => invoke<void>("save_guide", { kind, name, text }),
   deleteGuide: (kind: GuideKind, name: string) => invoke<void>("delete_guide", { kind, name }),
   restoreGuide: (kind: GuideKind, name: string) => invoke<void>("restore_guide", { kind, name }),
+  kitState: () => invoke<Kit>("kit_state"),
+  prepareKit: () => invoke<void>("prepare_kit"),
+  onKit: (run: (kit: Kit) => void) => listen<Kit>("kit", (e) => run(e.payload)),
   updateState: () => invoke<[string, Update]>("update_state"),
   checkUpdate: () => invoke<void>("check_update"),
   applyUpdate: () => invoke<void>("apply_update"),

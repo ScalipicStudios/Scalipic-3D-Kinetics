@@ -4,6 +4,7 @@ mod assistant;
 mod blender;
 mod engines;
 mod guides;
+mod kit;
 mod library;
 mod mcp;
 mod programs;
@@ -15,6 +16,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use blender::Blender;
 use engines::{Engine as Game, State as Connected};
 use guides::Guide;
+use kit::Kit;
 use library::{Library, Message, Model, Result, Role, Status, now};
 use serde::Serialize;
 use settings::{Kind, Mode, Settings};
@@ -40,6 +42,7 @@ struct Studio {
     /// Held while `model.json` is changed.
     writing: Mutex<()>,
     update: Mutex<Update>,
+    kit: Mutex<Kit>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -84,7 +87,15 @@ impl Studio {
             }
             *slot = None;
         }
-        let exe = blender::find(&Settings::load(&self.home).blender.server).ok_or("Não encontrei o Blender. Indica onde está em MCP Connections.")?;
+        let find = || blender::find(&Settings::load(&self.home).blender.server, &self.home);
+        // The one of the app may still be on its way.
+        while find().is_none() && matches!(*lock(&self.kit), Kit::Working { .. }) {
+            if stop() {
+                return Err("Parado.".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        let exe = find().ok_or("Não encontrei o Blender. Deixa a app prepará-lo ou indica onde está em MCP Connections.")?;
         *slot = Some(Blender::start(exe, id, &self.library.folder(id)?, &self.home, stop)?);
         Ok(())
     }
@@ -159,7 +170,7 @@ impl Studio {
             job.claude = None;
         }
         // What is in Blender is kept, also if Claude didn't get to the end.
-        self.say(app, id, Role::Step, "A guardar o modelo".into());
+        self.say(app, id, Role::Step, "A criar as texturas e a guardar o modelo. Pode demorar uns minutos.".into());
         let kept = blender.finish(&folder, &self.extras(id));
         if let Ok(Some((stats, problems))) = &kept {
             self.change(app, id, |m| m.stats = Some(stats.clone()))?;
@@ -249,11 +260,13 @@ fn decode(images: Vec<String>) -> Result<Vec<Vec<u8>>> {
 fn setup(studio: State<Studio>) -> Setup {
     let settings = Settings::load(&studio.home);
     let mut problems: Vec<String> = settings.program.check().err().into_iter().collect();
-    if blender::find(&settings.blender.server).is_none() {
-        problems.push("Não encontrei o Blender. Instala-o ou indica onde está em MCP Connections.".into());
-    }
-    if !assistant::has_uvx() {
-        problems.push("Falta instalar o uv, que abre o MCP do Blender.".into());
+    // While the app gets its own Blender, or after that failed, a bar already says so.
+    if matches!(*lock(&studio.kit), Kit::Ready) {
+        if blender::find(&settings.blender.server, &studio.home).is_none() {
+            problems.push("Não encontrei o Blender que escolheste. Corrige onde está, ou apaga o caminho para usar o da app, em MCP Connections.".into());
+        } else if !assistant::has_server(&studio.home) {
+            problems.push("Falta o servidor MCP do Blender. Abre a app outra vez para ela o instalar.".into());
+        }
     }
     Setup { problems, folder: studio.library.root.display().to_string() }
 }
@@ -398,12 +411,14 @@ fn check_connection(studio: State<Studio>, engine: Option<Game>) -> Connected {
     if let Some(engine) = engine {
         return engine.state(with);
     }
-    let Some(exe) = blender::find(&with.server) else {
-        return Connected::new("missing", "Não encontrei o Blender. Instala-o ou indica onde está.");
+    let kit = lock(&studio.kit).clone();
+    let Some(exe) = blender::find(&with.server, &studio.home).filter(|_| assistant::has_server(&studio.home)) else {
+        return match kit {
+            Kit::Working { text, .. } => Connected::new("waiting", text),
+            Kit::Failed { text } => Connected::new("missing", text),
+            Kit::Ready => Connected::new("missing", "Não encontrei o Blender. Corrige onde está, ou apaga o caminho para usar o da app."),
+        };
     };
-    if !assistant::has_uvx() {
-        return Connected::new("missing", "Falta instalar o uv, que abre o MCP do Blender.");
-    }
     let Ok(mut slot) = studio.blender.try_lock() else {
         return Connected::new("connected", "Ligado, a ser usado");
     };
@@ -424,8 +439,11 @@ fn get_settings(studio: State<Studio>) -> Settings {
 }
 
 #[tauri::command(async)]
-fn save_settings(studio: State<Studio>, settings: Settings) -> Result<()> {
-    settings.save(&studio.home)
+fn save_settings(app: AppHandle, studio: State<Studio>, settings: Settings) -> Result<()> {
+    settings.save(&studio.home)?;
+    // Needed now, if the user no longer uses a Blender of their own.
+    kit::prepare(app);
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -478,6 +496,16 @@ fn restore_guide(studio: State<Studio>, kind: String, name: String) -> Result<()
 }
 
 #[tauri::command]
+fn kit_state(studio: State<Studio>) -> Kit {
+    lock(&studio.kit).clone()
+}
+
+#[tauri::command(async)]
+fn prepare_kit(app: AppHandle) {
+    kit::prepare(app);
+}
+
+#[tauri::command]
 fn update_state(studio: State<Studio>) -> (&'static str, Update) {
     (env!("CARGO_PKG_VERSION"), lock(&studio.update).clone())
 }
@@ -509,13 +537,14 @@ fn main() {
                 Some(path) => path.into(),
                 None => app.path().document_dir()?.join("Scalipic 3D Kinetics"),
             };
-            let (job, blender, writing, update) = Default::default();
+            let (job, blender, writing, update, kit) = Default::default();
             let home = match std::env::var_os("KINETICS_HOME") {
                 Some(path) => path.into(),
                 None => app.path().app_local_data_dir()?,
             };
             guides::install(&home)?;
-            app.manage(Studio { library: Library::open(root)?, home, job, blender, writing, update });
+            app.manage(Studio { library: Library::open(root)?, home, job, blender, writing, update, kit });
+            kit::prepare(app.handle().clone());
             updates::watch(app.handle().clone());
             Ok(())
         })
@@ -523,7 +552,7 @@ fn main() {
             setup, list_models, create_model, send_message, stop, model_file, open_in_blender, save_from_blender, open_folder, delete_model,
             send_to_engine, check_connection, get_settings, save_settings, find_programs, choose,
             list_guides, read_guide, save_guide, delete_guide, restore_guide,
-            update_state, check_update, apply_update
+            update_state, check_update, apply_update, kit_state, prepare_kit
         ])
         .on_window_event(|window, event| {
             // Claude doesn't go on without the app. Blender stays, with whatever is in it.

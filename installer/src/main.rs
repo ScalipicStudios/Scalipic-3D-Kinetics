@@ -134,7 +134,10 @@ fn uninstall(settings: bool, models: bool) -> Result<()> {
         let _ = path.parent().map(fs::remove_dir);
     }
     if let Ok(home) = settings_dir() {
-        let _ = fs::remove_dir_all(home.join("updates"));
+        // The app gets these by itself. The Blender is its own, not the one of the user.
+        for made in ["updates", "blender"] {
+            let _ = fs::remove_dir_all(home.join(made));
+        }
     }
     for (wanted, folder) in [(settings, settings_dir().ok()), (models, models_dir())] {
         if let Some(folder) = folder.filter(|f| wanted && f.exists()) {
@@ -162,7 +165,7 @@ struct Info {
     needs: Vec<Need>,
 }
 
-const LINKS: [&str; 4] = ["https://www.blender.org/download/", "https://mcp-for-blender.com/", "https://claude.com/claude-code", "https://docs.astral.sh/uv/"];
+const LINKS: [&str; 1] = ["https://claude.com/claude-code"];
 
 #[tauri::command(async)]
 fn info() -> Result<Info> {
@@ -175,10 +178,7 @@ fn info() -> Result<Info> {
         dir: note.map_or_else(usual_dir, |n| Ok(n.dir))?,
         models: models_dir().filter(|m| m.exists()),
         needs: vec![
-            need(0, "Blender", "onde os modelos são feitos", system::has_blender()),
-            need(1, "MCP for Blender", "o addon que liga o Claude ao Blender", system::has_addon()),
-            need(2, "Claude Code", "quem modela, com a tua conta", system::has("claude")),
-            need(3, "uv", "abre o servidor MCP", system::has("uvx")),
+            need(0, "Claude Code", "quem modela, com a tua conta", system::has("claude")),
         ],
     })
 }

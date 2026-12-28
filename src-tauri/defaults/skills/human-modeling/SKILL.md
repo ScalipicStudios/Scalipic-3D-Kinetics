@@ -1,146 +1,94 @@
 ---
 name: human-modeling
-description: Model realistic human characters in Blender 5.3.1 - anatomical proportion guides, skin-modifier/primitive blockout in A-pose or T-pose, primary and secondary anatomical forms, head and face structure, clothing layers and worn gear, hair strategy for real time, and preparation for retopology and rigging. Use for any Character_* asset or human base mesh.
+description: Make human characters in Blender without defects - start from the finished body of add_human, get the likeness with its shapes, dress and equip it so that nothing cuts into the skin, and check face, shoulders and hands up close. Use for every person, statue or bust of a person, and for clothing and gear worn on a body.
 ---
 
 # Human Modeling
 
 The `character-artist` agent owns this skill.
 
-## When to use
-- Any realistic human character, human base mesh or body part (heads, hands).
-- Not for creatures (`creature-modeling`) or standalone gear (`hard-surface-modeling`).
+A believable face or hand can't be built from primitives, a skin modifier or loose vertices. The app has
+finished bodies for that. Your work is who this person is, what they wear, and that all of it fits.
 
-## Required inputs
-- The approved brief: sex, age, build, height in metres, the pose (A-pose or T-pose), the
-  outfit and gear list, and the camera distance.
-- References: ideally a front and a side orthographic view, and photographs of real people
-  with consent or licensed stock. Real likenesses need the user's confirmation that they hold
-  the rights.
-- The approved budget (from the Technical Artist).
+## 1. Read the person
+From the text and the images: sex, age, height, build, skin, hair, eyes, face shape, what they wear from the
+skin outwards, what they carry, how used it all is.
 
-## Honest capability note
-Through Python, Claude can build accurate **proportion guides, blockouts, base meshes and
-procedural detail**, and it can deform meshes precisely. **Free-hand sculpting with brushes
-cannot be reproduced faithfully by script.** For high-frequency organic detail (pores, wrinkles,
-fine muscle definition):
-- use displacement or texture-driven detail (the Displace modifier with a texture, baked to a normal map), or
-- import a licensed or user-provided base sculpt (`references/` or `import_asset`; `generate_3d`
-  only on the user's explicit request, because it can cost credits), or
-- recommend a human sculpting pass, with Claude preparing the base mesh and checking proportions.
+## 2. `add_human` first
+- Give every option you can read from the references, and the clothes closest to what they wear
+  (`shirt`, `trousers`, `boots`, `gloves`...), with their real colours.
+- Give the face a character: five to nine values in `shape`, most between -0.6 and 0.6. Older people: `Cheeks full`
+  lower, `Brow heavy` and `Ears out` higher, grey hair. Strong build: `Neck thick`, `Shoulders wide`.
+- Body only as far as it shows: a covered body part needs no work.
+- Keep the answer. `at_heights` has the half width `x`, `front_y` and `back_y` of the body at the neck, shoulders,
+  chest, waist, hips, knee and ankle. Everything you add is placed from these numbers.
+- When the root was raised for the soles, objects parented to it or built in world space need the same height.
 
-State in the handoff which detail was generated procedurally and which needs manual work.
+Look at the face from the front and at 45 degrees and compare with the reference. To correct it, call `add_human` again
+with the same `name` and all options, the changed ones too: it replaces the person, with eyes, hair and clothes that fit
+the new face and build. Do this before you add anything, twice at most.
 
-## Step-by-step
-
-### 1. Proportion guide
-Build landmark empties in `<Asset>_WIP` from the brief's height H (in metres). Default
-proportions for an adult (adjust them per the references and record the values used):
-
-| Landmark | Height (× H) |
-|---|---|
-| Top of head | 1.000 |
-| Chin | 0.870 |
-| Shoulder line | 0.818 |
-| Nipple line | 0.720 |
-| Navel | 0.600 |
-| Crotch (pubic) | 0.480 |
-| Knee (centre) | 0.285 |
-| Ankle | 0.039 |
-
+## 3. What they wear over it
+Start from faces of the body or a garment, so that the new layer has its shape, and never from a tube or a box
+around the body. This makes a vest from the shirt:
 ```python
-import bpy
-H = 1.80
-marks = {"Head_Top":1.0,"Chin":0.87,"Shoulder":0.818,"Nipple":0.72,"Navel":0.60,
-         "Crotch":0.48,"Knee":0.285,"Ankle":0.039}
-coll = bpy.data.collections["<Asset>_WIP"]
-for n, f in marks.items():
-    e = bpy.data.objects.new(f"GUIDE_{n}", None)
-    e.empty_display_type = "PLAIN_AXES"; e.empty_display_size = 0.15
-    e.location = (0, 0, H * f)
-    coll.objects.link(e)
-print("guides at", {n: round(H * f, 3) for n, f in marks.items()})
+# Criar o colete
+import bpy, bmesh
+source = bpy.data.objects["Ana_Shirt"]
+mesh = source.data.copy()
+vest = bpy.data.objects.new("Ana_Vest", mesh)
+bpy.context.scene.collection.objects.link(vest)
+vest.parent = source.parent
+bm = bmesh.new()
+bm.from_mesh(mesh)
+away = [f for f in bm.faces if abs(f.calc_center_median().x) > 0.17 or f.calc_center_median().z < 1.05]
+bmesh.ops.delete(bm, geom=away, context="FACES")
+bm.normal_update()
+for v in bm.verts:
+    v.co += v.normal * 0.012
+bm.to_mesh(mesh)
+bm.free()
+thick = vest.modifiers.new("Thickness", "SOLIDIFY")
+thick.thickness = 0.008
+thick.offset = 1
 ```
-- The shoulder width (biacromial) is about 0.23–0.26 × H for males and 0.21–0.23 × H for females.
-  The arm span is about H. Record the values you used.
-- Feet on Z = 0, the body centred on X = 0, facing **+Y** (so that it faces +Z in Unity; technical-standards §2, since 2026-12-22).
+- Layers from the skin outwards, each 4 to 12 mm above the one below. Thickness with Solidify, `offset = 1`.
+- Belts, straps and bands: a loop of points put on the surface with `closest_point_on_mesh`, a few millimetres
+  above it, then a flat strip along that loop. Close loops around waist and thighs, run straps over the shoulder
+  next to the neck, not across the end of the shoulder.
+- Hard gear (pouches, plates, holsters, helmets, pads) with `hard-surface-modeling`. Curve the back of plates to the
+  body. Give it a visible fixing: strap, buckle, loop.
+- Skirts, coats and capes hang: start at the waist or shoulders, widen downwards, with folds that grow towards the
+  hem. Give the trousers below a tighter fit.
+- Collars are finished: `tshirt` has a knitted band, `shirt` a folded collar with buttons, `jacket` a stand-up collar with
+  a zip. Choose the kind by the collar you need and leave it. Never model a second collar over it, and lay straps and
+  vests outside of it, without covering or crossing it.
+- Shoes and boots are finished too: round toe, sole with heel and welt, eyelets and tied laces (`laces: false` for a
+  slip-on). Never model laces, a tongue or another sole over them. A stitched toe cap, a strap or a buckle is enough.
+- Every piece gets `add_material`.
 
-### 2. Blockout (skin modifier base)
-```python
-import bpy
-me = bpy.data.meshes.new("<Asset>_Blockout")
-# vertices along the skeleton landmarks (half body, mirrored on X)
-verts = [(0,0,0.95),(0,0,1.25),(0,0,1.45),(0,0,1.62),      # pelvis, chest, neck, head
-         (0.10,0,0.92),(0.11,0,0.52),(0.11,0.03,0.07),      # hip, knee, ankle
-         (0.19,0,1.45),(0.45,0,1.30),(0.66,0,1.15)]         # shoulder, elbow, wrist (A-pose)
-edges = [(0,1),(1,2),(2,3),(0,4),(4,5),(5,6),(2,7),(7,8),(8,9)]
-me.from_pydata(verts, edges, [])
-ob = bpy.data.objects.new("<Asset>_Blockout", me)
-bpy.data.collections["<Asset>_WIP"].objects.link(ob)
-ob.modifiers.new("Mirror", "MIRROR").use_clip = True
-skin = ob.modifiers.new("Skin", "SKIN")
-ob.modifiers.new("Subsurf", "SUBSURF").levels = 2
-# per-vertex radius: me.skin_vertices[0].data[i].radius = (rx, ry)
-```
-- Place the vertices from the landmark guides, not from these example numbers.
-- Set the radii from reference widths (waist, chest, thigh and calf circumferences ÷ 2π).
-- **Checkpoint:** `look` with `mode="angles"`, `views=["front","left","back","three_quarter"]`,
-  `shading="solid"`, with the guides visible. Compare against the references, and stop for
-  Art Director and user approval.
+## 4. Hair
+`add_human` makes hair from cards. Choose length and direction to match, and `hair_messy`. For tails, braids and buns
+use `medium` or `short` with `back`, and add the tail as a tapered curve mesh with the same hair material. A hat or
+helmet: choose `buzz`, so that no hair comes through it.
 
-### 3. Base mesh
-- Convert the approved blockout (apply the Skin and Mirror modifiers on a **copy**), then
-  Voxel Remesh for an even surface, or start from an approved base mesh.
-- Add a Multires modifier for detail levels when you continue in sculpt mode (manual), or
-  keep it procedural.
+## 5. Other styles
+- Cartoon and anime: the same start. Then scale the whole head, hands or feet with a smooth falloff from the wrist or neck,
+  including the parts that sit there (eyes, brows, hair). Never enlarge the eyes alone, or the lids no longer close around them.
+- Statues, busts and miniatures: the same start, then one material over everything (`stone`, `metal`). Hair of a
+  statue is modelled as closed locks. For a bust, cut below the shoulders and close the cut.
 
-### 4. Primary and secondary forms
-- Primary: the rib cage, pelvis and skull masses, and the limb volumes, checked against the
-  references from all views.
-- Secondary: the major muscle groups (deltoid, pectoral, latissimus, the gluteal masses,
-  quadriceps, gastrocnemius), clavicle and scapula landmarks, and the knee and elbow
-  structure. Modify with proportional editing or lattice deformation by script, measuring
-  against the guides.
-- Keep the symmetry until the asymmetry pass.
+## 6. Check from close by
+Take a `look` with a short distance at each of these, and fix what you see before you go on:
+- face from the front, 45 degrees and the side: eyes in their sockets, lids closed around them, hair off the face;
+- both shoulders and armpits, front and back: smooth, no skin through cloth, no cloth through straps;
+- both hands: five separate fingers, nails, nothing through the palm. A held object sits against the palm;
+- neck and collar, waist, wrists, knees, and where trousers and boots meet.
 
-### 5. Head and face
-- Skull proportions: the eyes at about the middle of the head height, the nose base about one
-  third down from the brow to the chin, and the mouth corners aligned with the pupils (adjust per reference).
-- The topology must support expressions: loops around the eyes and mouth, and the nasolabial fold.
-
-### 6. Clothing and worn gear
-- Model the garments as separate objects (`<Asset>_<Garment>_High`) offset from the body.
-  Use Shrinkwrap with an offset plus Solidify for thickness (about 1–5 mm for fabric, more for padded gear).
-- Folds: a cloth simulation in a `_WIP` copy, or modelled folds. Apply the result to a new object.
-- Hard gear (pouches, plates, holsters): use `hard-surface-modeling`, and attach it to the
-  character with sockets or parenting.
-- Mark the body areas hidden under clothing for deletion at the low-poly stage (vertex group `HIDDEN_BY_CLOTH`).
-
-### 7. Hair and facial hair
-- For real time: hair cards (textured strips) or a sculpted hair volume plus cards. The
-  particle or curve hair systems are for previews only and must be converted.
-- Agree the card count and the alpha strategy with the Technical Artist (HDRP alpha clipping
-  or hair shader).
-
-### 8. Hand-off
-- A versioned save, then `quality-control` with `stage="highpoly"`, then a handoff to
-  `retopology` and `rigging-animation`.
-
-## Quality validation criteria
-- The landmarks match the guides within ±2% of H (measure with `get_scene_info` `fields=["size"]`
-  or vertex bounds).
-- The silhouette matches the references from the front, side and back.
-- The pose is a clean A-pose or T-pose (wrists, palms and fingers as specified) for rigging.
-- No clothing intersections visible from the six standard views.
-
-## Expected deliverables
-- `<Asset>_High` (body, head, garments, gear), the proportion guides in `_WIP`, and a versioned `.blend`.
-- The proportion sheet in the brief, and the blockout and high-poly previews in `renders/`.
-
-## Error handling and recovery
+## When something is wrong
 | Problem | Action |
 |---|---|
-| Skin modifier twists or artefacts | Mark a root vertex (`skin_vertices` `use_root`), avoid sharp angle changes, and add intermediate vertices. |
-| Proportions drift after editing | Re-measure against the guides, revert to the last versioned file if needed, and report it. |
-| Clothing pokes through the body | Increase the Shrinkwrap offset, add a Corrective Smooth pass, or remove the hidden body faces at the low-poly stage. |
-| Remesh loses fingers or ears | Reduce the voxel size for those areas, or model them separately and join them after remeshing. |
+| Skin or cloth comes through a layer | Move that layer out 3 to 5 mm there, or remove the hidden faces below it. |
+| Clothing looks painted on | More `loose`, or your own layer with folds and a thicker hem. |
+| Face looks like everybody's | Stronger and more uneven shape values, other hair, brow and skin. |
+| Face looks odd after an edit | Call `add_human` again with smaller values. Never smooth, remesh or decimate the head or hands. |

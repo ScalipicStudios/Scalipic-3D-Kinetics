@@ -11,7 +11,7 @@ import { New, type Start } from "./New";
 import { profileName, sorted } from "./Profiles";
 import { Options } from "./Options";
 import { TitleBar } from "./TitleBar";
-import { UpdateBar } from "./Updates";
+import { KitBar, UpdateBar } from "./Updates";
 import "./style.css";
 
 const pages = { library: "Biblioteca", profiles: "Perfis", agents: "Agents", skills: "Skills", connections: "MCP Connections", options: "Configurações" };
@@ -36,8 +36,9 @@ function App() {
     return () => listeners.forEach((l) => void l.then((stop) => stop()));
   }, [put]);
 
+  const check = useCallback(() => void api.setup().then(setSetup), []);
   // Asked again when the user comes back from changing something.
-  useEffect(() => { if (page !== "library") return; void api.setup().then(setSetup); void api.guides("profiles").then((all) => setProfiles(sorted(all))); }, [page]);
+  useEffect(() => { if (page !== "library") return; check(); void api.guides("profiles").then((all) => setProfiles(sorted(all))); }, [page, check]);
 
   const busy = !!models?.some((m) => m.status === "working");
   const looks = [...new Set(models?.flatMap((m) => m.profile ?? []))];
@@ -59,6 +60,7 @@ function App() {
     </nav>
     </TitleBar>
     <div className="content" key={shown?.id ?? page}>
+    {!shown && <KitBar onReady={check} />}
     {!shown && <UpdateBar busy={busy} />}
     {shown ? details() : page === "agents" || page === "skills" || page === "profiles" ? <Guides key={page} kind={page} /> : page === "connections" ? <Connections /> : page === "options" ? <Options onChange={() => void api.setup().then(setSetup)} /> : (
     <main className="library">

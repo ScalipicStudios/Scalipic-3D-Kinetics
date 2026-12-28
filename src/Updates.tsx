@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type Update } from "./api";
+import { api, type Kit, type Update } from "./api";
 
 function useUpdate() {
   const [version, setVersion] = useState("");
@@ -21,6 +21,30 @@ export function UpdateBar({ busy }: { busy: boolean }) {
     <div className="update" role="status">
       <p>{problem || (busy ? `A versão ${update.version} está pronta. Podes atualizar quando o modelo acabar.` : `A versão ${update.version} está pronta a instalar.`)}</p>
       <button type="button" className="main" disabled={busy} onClick={() => api.applyUpdate().catch((e) => setProblem(String(e)))}>Atualizar e reiniciar</button>
+    </div>
+  );
+}
+
+/** Shown while the app gets its own Blender, the first time. */
+export function KitBar({ onReady }: { onReady: () => void }) {
+  const [kit, setKit] = useState<Kit>({ state: "ready" });
+  useEffect(() => {
+    const listener = api.onKit((k) => { setKit(k); if (k.state === "ready") onReady(); });
+    void api.kitState().then(setKit);
+    return () => void listener.then((stop) => stop());
+  }, [onReady]);
+  if (kit.state === "ready") return null;
+  if (kit.state === "failed") return (
+    <div className="update" role="alert">
+      <p>{kit.text}</p>
+      <button type="button" className="main" onClick={() => void api.prepareKit()}>Tentar outra vez</button>
+    </div>
+  );
+  return (
+    <div className="update kit" role="status">
+      <p>{kit.text}</p>
+      {kit.percent !== null && <span>{kit.percent}%</span>}
+      <progress max={100} value={kit.percent ?? undefined} aria-label={kit.text} />
     </div>
   );
 }

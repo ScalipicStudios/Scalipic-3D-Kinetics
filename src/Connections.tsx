@@ -71,7 +71,7 @@ export function Connections() {
               {with_.mode !== "off" && (
                 <>
                   {id === "blender"
-                    ? <PathField label="Programa" value={with_.server} empty="Detetado automaticamente" onSave={(server) => change(id, { server })} />
+                    ? <PathField label="Programa" value={with_.server} empty="O Blender portátil da app" onSave={(server) => change(id, { server })} />
                     : <>
                         <PathField label="Servidor MCP" value={with_.server} empty="Endereço ou comando" onSave={(server) => change(id, { server })} plain />
                         <PathField label="Pasta do projeto" value={with_.project} empty="Escolhe o projeto que recebe os modelos" onSave={(project) => change(id, { project })} folder />
