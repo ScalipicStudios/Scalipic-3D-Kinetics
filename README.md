@@ -32,6 +32,10 @@ O mesmo programa **instala, atualiza e desinstala**. Instala só para o teu util
     chmod +x Scalipic-3D-Kinetics-Setup-Linux-x64.run
     ./Scalipic-3D-Kinetics-Setup-Linux-x64.run
 
+### Termos e condições
+
+Para instalar, tens de aceitar os [termos e condições](TERMOS.md). Quem já tinha a app sem os aceitar, também depois de uma atualização automática, vê-os quando a abre. Quem não aceita não pode usar a app, e ela é desinstalada depois de confirmares. Os modelos e as configurações ficam.
+
 ### Atualizar
 
 A app procura versões novas quando abre e de 6 em 6 horas, e descarrega-as em segundo plano. Instala-as quando carregas em **Atualizar e reiniciar** ou quando fechas a app, nunca a meio de um modelo. Antes de instalar, confirma o ficheiro com o SHA-256 que o GitHub publica. Podes desligar isto em **Configurações** e procurar à mão.
@@ -47,6 +51,8 @@ Os teus modelos e configurações ficam, a não ser que marques o contrário. O 
 
     setup --silent [--dir <pasta>]
     uninstall --uninstall --silent
+
+Assim instalada, a app pede os termos quando a abres pela primeira vez.
 
 ## O que precisas
 
@@ -180,6 +186,7 @@ O instalador leva a app dentro dele, por isso constrói-se depois dela:
 | `src-tauri/defaults` | Os agents, skills e perfis que vêm com a app |
 | `src-tauri/people` | O corpo humano de base e o esqueleto comum, e os scripts que os fazem |
 | `installer` | O instalador e desinstalador |
+| `TERMOS.md` | Os termos que o instalador e a app mostram. Só quando a linha `Edição` muda é que são pedidos outra vez |
 
 As versões são `BigFeature.SmallFeature.Hotfix`: o primeiro número sobe com uma novidade grande, o segundo com uma pequena e o terceiro com uma correção. Os que ficam à direita voltam a zero.
 

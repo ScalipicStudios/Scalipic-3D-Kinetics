@@ -286,3 +286,13 @@ nav button:focus-visible { outline-offset: -4px; }
 .ask .row, .busy { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.terms { display: flex; flex-direction: column; gap: 18px; height: 100%; max-width: 820px; margin: 0 auto; padding: 32px var(--side) 28px; }
+.terms.leaving { justify-content: center; max-width: 620px; }
+.terms .text { flex: 1; min-height: 0; overflow-y: auto; background: var(--panel); border-radius: 10px; padding: 22px 26px; user-select: text; }
+.terms h2 { font-size: 16px; margin: 22px 0 6px; }
+.terms .text p + p { margin-top: 10px; }
+.terms .text ul { list-style: disc; padding-left: 20px; }
+.terms .text li { margin-top: 4px; }
+.terms footer { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; }
+.terms footer label { display: flex; align-items: center; gap: 10px; margin-right: auto; cursor: pointer; }

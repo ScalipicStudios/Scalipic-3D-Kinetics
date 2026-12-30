@@ -9,6 +9,7 @@ mod library;
 mod mcp;
 mod programs;
 mod settings;
+mod terms;
 mod updates;
 
 use assistant::{Event, Order};
@@ -596,6 +597,38 @@ fn apply_update(app: AppHandle, studio: State<Studio>) -> Result<()> {
     Ok(())
 }
 
+/// The terms, as long as this edition was not accepted.
+#[tauri::command]
+fn terms_to_accept(studio: State<Studio>) -> Option<&'static str> {
+    (!terms::accepted(&studio.home)).then_some(terms::TEXT)
+}
+
+#[tauri::command(async)]
+fn accept_terms(app: AppHandle, studio: State<Studio>) -> Result<()> {
+    if !terms::accepted(&studio.home) {
+        terms::accept(&studio.home)?;
+        begin(&app);
+    }
+    Ok(())
+}
+
+/// Without the terms there is no app. Its models stay.
+#[tauri::command(async)]
+fn decline_terms(app: AppHandle, studio: State<Studio>) -> Result<()> {
+    if terms::accepted(&studio.home) {
+        return Err("Já aceitaste os termos.".into());
+    }
+    updates::uninstall()?;
+    app.exit(0);
+    Ok(())
+}
+
+/// What the app gets from the internet by itself, only once the terms were accepted.
+fn begin(app: &AppHandle) {
+    kit::prepare(app.clone());
+    updates::watch(app.clone());
+}
+
 fn main() {
     // Started by the assistant as the MCP server of agents and skills.
     let mut args = std::env::args_os().skip(1);
@@ -617,15 +650,17 @@ fn main() {
             };
             guides::install(&home)?;
             app.manage(Studio { library: Library::open(root)?, home, job, blender, writing, update, kit });
-            kit::prepare(app.handle().clone());
-            updates::watch(app.handle().clone());
+            if terms::accepted(&app.state::<Studio>().home) {
+                begin(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             setup, list_models, create_model, create_from, send_message, stop, model_file, open_in_blender, save_from_blender, open_folder, delete_model,
             send_to_engine, check_connection, get_settings, save_settings, find_programs, choose,
             list_guides, read_guide, save_guide, delete_guide, restore_guide,
-            update_state, check_update, apply_update, kit_state, prepare_kit
+            update_state, check_update, apply_update, kit_state, prepare_kit,
+            terms_to_accept, accept_terms, decline_terms
         ])
         .on_window_event(|window, event| {
             // Claude doesn't go on without the app. Blender stays, with whatever is in it.

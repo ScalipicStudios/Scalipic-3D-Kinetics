@@ -10,6 +10,7 @@ import { Guides } from "./Guides";
 import { New, type Start } from "./New";
 import { profileName, sorted } from "./Profiles";
 import { Options } from "./Options";
+import { Terms } from "./Terms";
 import { TitleBar } from "./TitleBar";
 import { KitBar, UpdateBar } from "./Updates";
 import "./style.css";
@@ -109,4 +110,4 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<Terms><App /></Terms>);

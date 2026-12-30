@@ -28,6 +28,51 @@ function check(title, note, checked = false) {
   return { input, label: el("label", { className: "check" }, input, el("span", {}, title, note ? el("span", { className: "note", textContent: note }) : null)) };
 }
 
+/** The headings, lists and paragraphs of the terms. */
+function termsText(text) {
+  const box = el("div", { className: "terms", tabIndex: 0, role: "region", ariaLabel: "Termos e condições" });
+  for (const line of text.split(/\r?\n/).slice(1).filter((l) => l.trim())) {
+    if (line.startsWith("## ")) box.append(el("h2", { textContent: line.slice(3) }));
+    else if (line.startsWith("- ")) {
+      if (box.lastChild?.tagName !== "UL") box.append(el("ul"));
+      box.lastChild.append(el("li", { textContent: line.slice(2) }));
+    } else box.append(el("p", { textContent: line }));
+  }
+  return box;
+}
+
+function termsPage(info) {
+  const yes = check("Li e aceito os termos e condições");
+  const next = button(info.installed ? "Aceitar" : "Aceitar e continuar", () => installPage(info), "main");
+  next.disabled = true;
+  yes.input.onchange = () => { next.disabled = !yes.input.checked; };
+  show(
+    el("h1", { textContent: "Termos e condições" }),
+    info.installed ? el("p", { textContent: `Já tens a versão ${info.installed}. Para continuares a usar a app, aceita os termos.` }) : null,
+    termsText(info.terms),
+    yes.label,
+    el("footer", {}, button("Não aceito", () => (info.installed ? declinePage(info) : invoke("close")), "left"), next),
+  );
+}
+
+function declinePage(info) {
+  show(
+    el("h1", { textContent: "Desinstalar a app?" }),
+    el("p", { textContent: "Sem aceitares os termos, não podes usar a app, e ela é desinstalada. Os teus modelos e configurações ficam no computador." }),
+    el("footer", {},
+      button("Voltar aos termos", () => termsPage(info)),
+      button("Não aceito, desinstalar", (e) => run(e, "A desinstalar…", async () => {
+        await invoke("start_uninstall", { settings: false, models: false });
+        gonePage();
+      }), "danger")),
+  );
+}
+
+function gonePage() {
+  document.body.classList.add("gone");
+  show(el("h1", { textContent: "Foi desinstalado" }), el("p", { textContent: "Obrigado por teres experimentado." }), el("footer", {}, button("Fechar", () => invoke("close"), "main")));
+}
+
 function installPage(info) {
   const update = info.installed;
   const dir = el("input", { value: info.dir, spellcheck: false, ariaLabel: "Pasta" });
@@ -42,7 +87,7 @@ function installPage(info) {
       update ? button("Desinstalar", () => uninstallPage(info), "left") : null,
       button("Cancelar", () => invoke("close")),
       button(update ? "Continuar" : "Instalar", (e) => run(e, "A instalar…", async () => {
-        await invoke("start_install", { dir: dir.value.trim(), desktop: desktop.input.checked });
+        await invoke("start_install", { dir: dir.value.trim(), desktop: desktop.input.checked, accepted: true });
         donePage(await invoke("info"));
       }), "main")),
   );
@@ -77,11 +122,10 @@ function uninstallPage(info) {
       button("Cancelar", () => invoke("close")),
       button("Desinstalar", (e) => run(e, "A desinstalar…", async () => {
         await invoke("start_uninstall", { settings: settings.input.checked, models: models.input.checked });
-        document.body.classList.add("gone");
-        show(el("h1", { textContent: "Foi desinstalado" }), el("p", { textContent: "Obrigado por teres experimentado." }), el("footer", {}, button("Fechar", () => invoke("close"), "main")));
+        gonePage();
       }), "danger")),
   );
 }
 
-invoke("info").then((info) => (info.uninstall ? uninstallPage : installPage)(info),
+invoke("info").then((info) => (info.uninstall ? uninstallPage : info.terms ? termsPage : installPage)(info),
   (problem) => show(el("p", { className: "problem", textContent: String(problem) }), el("footer", {}, button("Fechar", () => invoke("close")))));

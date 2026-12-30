@@ -66,6 +66,10 @@ export const api = {
   updateState: () => invoke<[string, Update]>("update_state"),
   checkUpdate: () => invoke<void>("check_update"),
   applyUpdate: () => invoke<void>("apply_update"),
+  /** Null once this edition was accepted. */
+  terms: () => invoke<string | null>("terms_to_accept"),
+  acceptTerms: () => invoke<void>("accept_terms"),
+  declineTerms: () => invoke<void>("decline_terms"),
   onUpdate: (run: (update: Update) => void) => listen<Update>("update", (e) => run(e.payload)),
   onModel: (run: (model: Model) => void) => listen<Model>("model", (e) => run(e.payload)),
   onPicture: (run: (picture: { model: string; data: string }) => void) => listen<{ model: string; data: string }>("picture", (e) => run(e.payload)),

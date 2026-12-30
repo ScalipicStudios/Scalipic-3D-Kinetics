@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Installs Scalipic 3D Kinetics for the current user, and takes it away again. Needs no administrator.
-//! Without a window: `--silent [--dir <folder>]` and `--uninstall --silent`.
-//! Started by the app for a new version: `--update [--relaunch]`.
+//! Without a window: `--silent [--dir <folder>]` and `--uninstall --silent`. The app then asks for the terms itself.
+//! Started by the app for a new version: `--update [--relaunch]`, and when its terms are declined: `--uninstall --declined`.
 
 mod system;
+#[path = "../../src-tauri/src/terms.rs"]
+mod terms;
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -76,7 +78,7 @@ fn install(dir: &Path, desktop: bool) -> Result<()> {
     if let Some(before) = before {
         before.shortcuts.iter().for_each(|s| drop(fs::remove_file(s)));
         if before.dir != dir {
-            remove_programs(&before.dir)?;
+            remove_programs(&before.dir, SHORT)?;
         }
     }
     let mut note = Note { version: VERSION.into(), dir: dir.into(), shortcuts: vec![] };
@@ -92,12 +94,26 @@ fn install(dir: &Path, desktop: bool) -> Result<()> {
     system::register(dir, (APP.len() + this.len()) / 1024)
 }
 
+/// Tries, one each second, to delete a program that may still be closing.
+const SHORT: u32 = 3;
+const LONG: u32 = 30;
+
+fn remove(path: &Path, tries: u32) -> std::io::Result<()> {
+    for _ in 1..tries {
+        if fs::remove_file(path).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    fs::remove_file(path)
+}
+
 /// Only what `install` put there. Anything else in the folder stays.
-fn remove_programs(dir: &Path) -> Result<()> {
+fn remove_programs(dir: &Path, tries: u32) -> Result<()> {
     for name in [PROGRAM, REMOVER, "icon.png"] {
         let path = dir.join(name);
         if path.exists() {
-            fs::remove_file(&path).map_err(|e| format!("Não consegui apagar {}: {e}. Se a app estiver aberta, fecha-a e tenta outra vez.", path.display()))?;
+            remove(&path, tries).map_err(|e| format!("Não consegui apagar {}: {e}. Se a app estiver aberta, fecha-a e tenta outra vez.", path.display()))?;
         }
     }
     let _ = fs::remove_dir(dir);
@@ -124,9 +140,9 @@ fn start_app() -> Result<()> {
     std::process::Command::new(note.dir.join(PROGRAM)).current_dir(&note.dir).spawn().map(drop).map_err(|e| e.to_string())
 }
 
-fn uninstall(settings: bool, models: bool) -> Result<()> {
+fn uninstall(settings: bool, models: bool, tries: u32) -> Result<()> {
     let note = installed().ok_or("A app já não está instalada.")?;
-    remove_programs(&note.dir)?;
+    remove_programs(&note.dir, tries)?;
     note.shortcuts.iter().for_each(|s| drop(fs::remove_file(s)));
     system::unregister();
     if let Ok(path) = note_path() {
@@ -138,6 +154,8 @@ fn uninstall(settings: bool, models: bool) -> Result<()> {
         for made in ["updates", "blender"] {
             let _ = fs::remove_dir_all(home.join(made));
         }
+        // Who installs it again is asked again.
+        let _ = fs::remove_file(terms::file(&home));
     }
     for (wanted, folder) in [(settings, settings_dir().ok()), (models, models_dir())] {
         if let Some(folder) = folder.filter(|f| wanted && f.exists()) {
@@ -163,6 +181,8 @@ struct Info {
     dir: PathBuf,
     models: Option<PathBuf>,
     needs: Vec<Need>,
+    /// To accept before installing. None: this edition was accepted already.
+    terms: Option<&'static str>,
 }
 
 const LINKS: [&str; 1] = ["https://claude.com/claude-code"];
@@ -180,6 +200,7 @@ fn info() -> Result<Info> {
         needs: vec![
             need(0, "Claude Code", "quem modela, com a tua conta", system::has("claude")),
         ],
+        terms: (!terms::accepted(&settings_dir()?)).then_some(terms::TEXT),
     })
 }
 
@@ -191,13 +212,18 @@ fn choose() -> Option<PathBuf> {
 }
 
 #[tauri::command(async)]
-fn start_install(dir: PathBuf, desktop: bool) -> Result<()> {
-    install(&dir, desktop)
+fn start_install(dir: PathBuf, desktop: bool, accepted: bool) -> Result<()> {
+    let home = settings_dir()?;
+    if !accepted && !terms::accepted(&home) {
+        return Err("Para instalar, tens de aceitar os termos e condições.".into());
+    }
+    install(&dir, desktop)?;
+    terms::accept(&home)
 }
 
 #[tauri::command(async)]
 fn start_uninstall(settings: bool, models: bool) -> Result<()> {
-    uninstall(settings, models)
+    uninstall(settings, models, SHORT)
 }
 
 /// Only the pages this program links to.
@@ -233,10 +259,14 @@ fn main() {
     let relaunch = args.iter().any(|a| a == "--relaunch");
     // If a wanted update fails, the window opens, where the user can try again.
     let updated = args.iter().any(|a| a == "--update").then(update).filter(|done| done.is_ok() || !relaunch);
-    let done = if let Some(updated) = updated {
+    // The same for an app whose terms were declined.
+    let declined = args.iter().any(|a| a == "--declined") && wants_uninstall() && uninstall(false, false, LONG).is_ok();
+    let done = if declined {
+        Ok(())
+    } else if let Some(updated) = updated {
         updated.and_then(|()| if relaunch { start_app() } else { Ok(()) })
     } else if silent && wants_uninstall() {
-        uninstall(false, false)
+        uninstall(false, false, SHORT)
     } else if silent {
         let dir = args.iter().position(|a| a == "--dir").and_then(|i| args.get(i + 1)).map(PathBuf::from);
         dir.map_or_else(usual_dir, Ok).and_then(|dir| install(&dir, false))

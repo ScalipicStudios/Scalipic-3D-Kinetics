@@ -52,10 +52,22 @@ fn newer(version: &str, than: &str) -> bool {
     matches!((numbers(version), numbers(than)), (Some(a), Some(b)) if a > b)
 }
 
-/// Only an app put there by its setup program can be replaced by it.
+/// Beside the app, if its setup program put it there. Only then can that program replace it or take it away.
+fn remover() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "uninstall.exe" } else { "uninstall" };
+    Some(std::env::current_exe().ok()?.with_file_name(name)).filter(|p| p.is_file())
+}
+
 fn installed() -> bool {
-    let remover = if cfg!(windows) { "uninstall.exe" } else { "uninstall" };
-    std::env::current_exe().is_ok_and(|p| p.with_file_name(remover).is_file())
+    remover().is_some()
+}
+
+/// Starts the uninstaller, which waits for this app to end. An app that was not installed only closes.
+pub fn uninstall() -> Result<()> {
+    let Some(remover) = remover() else { return Ok(()) };
+    let mut command = programs::command(&remover);
+    command.args(["--uninstall", "--declined"]).current_dir(std::env::temp_dir());
+    command.spawn().map(drop).map_err(|e| format!("Não consegui abrir o desinstalador: {e}"))
 }
 
 fn file(home: &Path) -> PathBuf {
