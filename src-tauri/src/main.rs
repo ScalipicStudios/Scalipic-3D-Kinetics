@@ -17,7 +17,7 @@ use blender::Blender;
 use engines::{Engine as Game, State as Connected};
 use guides::Guide;
 use kit::Kit;
-use library::{Library, Message, Model, Result, Role, Status, now};
+use library::{Craft, Library, Message, Model, Result, Role, Status, now};
 use serde::Serialize;
 use settings::{Kind, Mode, Settings};
 use std::fs;
@@ -67,7 +67,32 @@ impl Studio {
     }
 
     fn extras(&self, id: &str) -> serde_json::Value {
-        guides::extras(&self.home, self.library.get(id).ok().and_then(|m| m.profile).as_deref())
+        let model = self.library.get(id).ok();
+        let mut extras = guides::extras(&self.home, model.as_ref().and_then(|m| m.profile.as_deref()));
+        let craft = model.map(|m| m.craft).unwrap_or_default();
+        extras["kind"] = serde_json::json!(craft);
+        if craft != Craft::Model {
+            extras["print"] = false.into();
+        }
+        extras
+    }
+
+    /// The models that a rig or an animation is made of, or why they won't do.
+    fn sources(&self, craft: Craft, ids: &[String]) -> Result<Vec<Model>> {
+        let models = ids.iter().map(|id| self.library.get(id)).collect::<Result<Vec<_>>>()?;
+        for m in &models {
+            if m.craft == Craft::Animation || (craft == Craft::Rig && m.craft != Craft::Model) {
+                return Err(format!("\"{}\" não serve para isto.", m.name));
+            }
+            if m.status == Status::Working || !self.library.folder(&m.id)?.join("model.glb").is_file() {
+                return Err(format!("\"{}\" ainda não está acabado.", m.name));
+            }
+        }
+        match (craft, models.len()) {
+            (Craft::Rig, 1) | (Craft::Animation, 1..) => Ok(models),
+            (Craft::Rig, _) => Err("Escolhe uma personagem.".into()),
+            _ => Err("Escolhe pelo menos um objeto.".into()),
+        }
     }
 
     /// Opens the model in the app's Blender, unless it already is.
@@ -137,6 +162,13 @@ impl Studio {
         if let Some(found) = found {
             text += &format!("\n\n[Check of the app before this message: {}]", found.join("; "));
         }
+        if model.craft != Craft::Model {
+            self.say(app, id, Role::Step, "A pôr os modelos na cena".into());
+            // One that was deleted since is still in the scene, if it ever was.
+            let from = model.from.iter().filter_map(|f| Some((self.library.get(f).ok()?, self.library.folder(f).ok()?)));
+            let from: Vec<_> = from.map(|(m, folder)| serde_json::json!({"id": m.id, "name": m.name, "kind": m.craft, "folder": folder})).collect();
+            text += &format!("\n\n[In the scene, put there by the app: {}]", blender.bring(&folder, &from)?);
+        }
         let images: Vec<_> = part.iter().flat_map(|m| &m.images).map(|name| folder.join("references").join(name)).collect();
 
         let order = Order {
@@ -144,7 +176,9 @@ impl Studio {
             home: &self.home,
             folder: &folder,
             port: blender.port,
-            profile: model.profile.as_deref(),
+            craft: model.craft,
+            // Profiles are about how to model.
+            profile: model.profile.as_deref().filter(|_| model.craft == Craft::Model),
             session: model.session.as_deref(),
             text: &text,
             images: &images,
@@ -170,7 +204,7 @@ impl Studio {
             job.claude = None;
         }
         // What is in Blender is kept, also if Claude didn't get to the end.
-        self.say(app, id, Role::Step, "A criar as texturas e a guardar o modelo. Pode demorar uns minutos.".into());
+        self.say(app, id, Role::Step, if model.craft == Craft::Animation { "A guardar a cena e a animação de cada objeto. Pode demorar uns minutos." } else { "A criar as texturas e a guardar o modelo. Pode demorar uns minutos." }.into());
         let kept = blender.finish(&folder, &self.extras(id));
         if let Ok(Some((stats, problems))) = &kept {
             self.change(app, id, |m| m.stats = Some(stats.clone()))?;
@@ -186,7 +220,7 @@ impl Studio {
         drop(slot);
         for (engine, with) in [(Game::Unity, &settings.unity), (Game::Unreal, &settings.unreal), (Game::Godot, &settings.godot)] {
             if with.mode == Mode::Auto && !self.stopped() {
-                match engine.send(with, &folder.join(engine.file()), id) {
+                match engine.send(with, &folder, id, model.craft != Craft::Model) {
                     Ok(text) => self.say(app, id, Role::Step, text),
                     Err(text) => self.say(app, id, Role::Error, text),
                 }
@@ -207,7 +241,7 @@ impl Studio {
     fn start(&self, app: &AppHandle, id: &str, text: &str, images: &[Vec<u8>]) -> Result<Model> {
         let mut job = lock(&self.job);
         if job.is_some() {
-            return Err("Já há um modelo a ser feito. Espera que acabe ou para-o.".into());
+            return Err("Já há um trabalho em curso. Espera que acabe ou para-o.".into());
         }
         let images = self.library.add_images(id, images)?;
         let model = self.change(app, id, |m| {
@@ -284,17 +318,51 @@ fn create_model(app: AppHandle, studio: State<Studio>, name: String, text: Strin
         return Err("Dá um nome ao modelo e descreve-o.".into());
     }
     if lock(&studio.job).is_some() {
-        return Err("Já há um modelo a ser feito. Espera que acabe ou para-o.".into());
+        return Err("Já há um trabalho em curso. Espera que acabe ou para-o.".into());
     }
     let images = decode(images)?;
-    let model = studio.library.create(name, profile)?;
+    let model = studio.library.create(name, profile, Craft::Model)?;
     studio.start(&app, &model.id, text, &images)
 }
 
+/// A rig of one model, or a scene in which several move. The models themselves stay as they are.
 #[tauri::command(async)]
-fn send_message(app: AppHandle, studio: State<Studio>, id: String, text: String, images: Vec<String>) -> Result<Model> {
+fn create_from(app: AppHandle, studio: State<Studio>, craft: Craft, name: String, text: String, images: Vec<String>, from: Vec<String>) -> Result<Model> {
+    let text = match (text.trim(), craft) {
+        ("", Craft::Rig) => "Faz o esqueleto desta personagem, com olhos e boca.",
+        ("", _) => return Err("Descreve o que deve acontecer.".into()),
+        (text, _) => text,
+    };
+    if name.trim().is_empty() {
+        return Err("Dá-lhe um nome.".into());
+    }
+    if lock(&studio.job).is_some() {
+        return Err("Já há um trabalho em curso. Espera que acabe ou para-o.".into());
+    }
+    let sources = studio.sources(craft, &from)?;
+    let images = decode(images)?;
+    // The look also decides how it is drawn, so it goes along if all have the same.
+    let look = sources[0].profile.clone().filter(|p| sources.iter().all(|m| m.profile.as_ref() == Some(p)));
+    let id = studio.library.create(name.trim(), look, craft)?.id;
+    studio.library.change(&id, |m| m.from = from)?;
+    studio.start(&app, &id, text, &images)
+}
+
+/// `more` are models that join an animation.
+#[tauri::command(async)]
+fn send_message(app: AppHandle, studio: State<Studio>, id: String, text: String, images: Vec<String>, more: Vec<String>) -> Result<Model> {
     if text.trim().is_empty() {
         return Err("Escreve o que queres mudar.".into());
+    }
+    if !more.is_empty() {
+        if lock(&studio.job).is_some() {
+            return Err("Já há um trabalho em curso. Espera que acabe ou para-o.".into());
+        }
+        if studio.library.get(&id)?.craft != Craft::Animation {
+            return Err("Só se juntam objetos a uma animação.".into());
+        }
+        studio.sources(Craft::Animation, &more)?;
+        studio.change(&app, &id, |m| m.from.extend(more.into_iter().filter(|f| !m.from.contains(f)).collect::<Vec<_>>()))?;
     }
     studio.start(&app, &id, text.trim(), &decode(images)?)
 }
@@ -309,13 +377,16 @@ fn stop(studio: State<Studio>) {
     }
 }
 
-/// `preview.png`, `model.glb` or a reference, or nothing if it isn't there.
+/// `preview.png`, `model.glb`, an object of an animation or a reference, or nothing if it isn't there.
 #[tauri::command(async)]
 fn model_file(studio: State<Studio>, id: String, file: String) -> Result<Response> {
     let folder = studio.library.folder(&id)?;
-    let known = studio.library.get(&id)?.messages.iter().any(|m| m.images.contains(&file));
+    let model = studio.library.get(&id)?;
+    let known = model.messages.iter().any(|m| m.images.contains(&file));
+    let moves = model.stats.iter().flat_map(|s| &s.clips).any(|c| c.whole == file) && !file.contains(['/', '\\']);
     let path = match file.as_str() {
         "preview.png" | "model.glb" => folder.join(&file),
+        _ if moves => folder.join("animations").join(&file),
         _ if known => folder.join("references").join(&file),
         _ => return Err("Este ficheiro não existe.".into()),
     };
@@ -388,7 +459,7 @@ fn send_to_engine(app: AppHandle, studio: State<Studio>, id: String, engine: Gam
         studio.open(&id, &mut slot, || false)?;
         slot.as_ref().ok_or("O Blender não está aberto.")?.finish(&folder, &studio.extras(&id))?.ok_or("A cena está vazia.")?;
     }
-    let text = engine.send(with, &file, &id)?;
+    let text = engine.send(with, &folder, &id, studio.library.get(&id)?.craft != Craft::Model)?;
     studio.change(&app, &id, |m| m.messages.push(Message { role: Role::Step, text, images: vec![], at: now() }))
 }
 
@@ -518,7 +589,7 @@ fn check_update(app: AppHandle) {
 #[tauri::command(async)]
 fn apply_update(app: AppHandle, studio: State<Studio>) -> Result<()> {
     if lock(&studio.job).is_some() {
-        return Err("Há um modelo a ser feito. Atualiza quando acabar.".into());
+        return Err("Há um trabalho em curso. Atualiza quando acabar.".into());
     }
     updates::apply(&studio, true)?;
     app.exit(0);
@@ -529,7 +600,9 @@ fn main() {
     // Started by the assistant as the MCP server of agents and skills.
     let mut args = std::env::args_os().skip(1);
     if args.next().is_some_and(|a| a == "--guides") {
-        return guides::serve(&PathBuf::from(args.next().unwrap_or_default()));
+        let home = PathBuf::from(args.next().unwrap_or_default());
+        let craft = serde_json::from_value(args.next().unwrap_or_default().to_string_lossy().into()).unwrap_or_default();
+        return guides::serve(&home, craft);
     }
     let done = tauri::Builder::default()
         .setup(|app| {
@@ -549,7 +622,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            setup, list_models, create_model, send_message, stop, model_file, open_in_blender, save_from_blender, open_folder, delete_model,
+            setup, list_models, create_model, create_from, send_message, stop, model_file, open_in_blender, save_from_blender, open_folder, delete_model,
             send_to_engine, check_connection, get_settings, save_settings, find_programs, choose,
             list_guides, read_guide, save_guide, delete_guide, restore_guide,
             update_state, check_update, apply_update, kit_state, prepare_kit

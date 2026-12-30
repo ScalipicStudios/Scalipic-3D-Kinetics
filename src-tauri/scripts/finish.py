@@ -17,11 +17,21 @@ def path(name):
 
 if bpy.context.mode != "OBJECT":
     bpy.ops.object.mode_set(mode="OBJECT")
+KIND = EXTRAS.get("kind", "model")
+now = bpy.context.scene.frame_current
+if KIND == "animation":
+    # The picture shows something happening.
+    bpy.context.scene.frame_set((2 * bpy.context.scene.frame_start + bpy.context.scene.frame_end) // 3)
+skeletons = [o for o in bpy.context.scene.objects if o.type == "ARMATURE" and "kinetics_skeleton" in o]
+poses = [(o.data, o.data.pose_position) for o in skeletons]
+if KIND == "rig":
+    for o in skeletons:
+        o.data.pose_position = "REST"
 bpy.context.view_layer.update()
 solid = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
 parts = [o for o in bpy.context.scene.objects if o.type in solid and o.visible_get() and not o.hide_render]
 corners = [o.matrix_world @ Vector(c) for o in parts for c in o.bound_box]
-report = {"parts": len(parts), "triangles": 0, "size": [0, 0, 0], "problems": []}
+report = {"parts": len(parts), "triangles": 0, "size": [0, 0, 0], "problems": [], "bones": sum(len(o.data.bones) for o in skeletons), "clips": []}
 
 if parts:
     low = Vector([min(c[i] for c in corners) for i in range(3)])
@@ -135,8 +145,37 @@ def draw_flat(material):
 
 # __BAKE__
 
+
+# __CLIPS__
+
+
+def fbx_images():
+    """FBX has no image for several things at once, so roughness and metal come from their own files."""
+    for material in {s.material for o in parts for s in o.material_slots if s.material and s.material.get("kinetics_images")}:
+        tree, skin = material.node_tree, shader(material)
+        for key in ("Roughness", "Metallic"):
+            file = f"{material['kinetics_images']}_{key}.jpg"
+            if not skin or not os.path.isfile(file) or not skin.inputs[key].links:
+                continue
+            before = skin.inputs[key].links[0].from_socket
+            node = tree.nodes.new("ShaderNodeTexImage")
+            node.image = bpy.data.images.load(file, check_existing=True)
+            node.image.colorspace_settings.is_data = True
+            tree.links.new(node.outputs[0], skin.inputs[key])
+
+            def back(tree=tree, node=node, before=before, end=skin.inputs[key]):
+                tree.links.new(before, end)
+                tree.nodes.remove(node)
+            restore.append(back)
+
+
+for data, position in poses:
+    data.pose_position = position
 bpy.ops.wm.save_as_mainfile(filepath=path("model.blend"))
 
+if KIND == "rig":
+    for data, _ in poses:
+        data.pose_position = "REST"
 restore = []
 if parts:
     try:
@@ -147,6 +186,8 @@ if parts:
         bpy.ops.export_scene.gltf(
             filepath=path("model.glb"), export_format="GLB", export_apply=True,
             use_visible=True, use_renderable=True, export_cameras=False, export_lights=False,
+            **({"model": {}, "rig": {"export_animations": False}}.get(KIND, {
+                "export_animations": True, "export_animation_mode": "SCENE", "export_anim_scene_split_object": False, "export_anim_slide_to_zero": True})),
         )
     except Exception as e:
         report["problems"].append(f"GLB: {e}")
@@ -167,16 +208,20 @@ if parts:
 
     for change in swaps:
         change()
+    fbx_images()
     # For Unity and Unreal: Z up and front as in Blender, textures inside.
     try:
         bpy.ops.export_scene.fbx(
             filepath=path("model.fbx"), use_visible=True, object_types={"EMPTY", "ARMATURE", "MESH", "OTHER"},
             use_mesh_modifiers=True, mesh_smooth_type="FACE", global_scale=1.0, apply_unit_scale=True,
             apply_scale_options="FBX_SCALE_ALL", axis_forward="Y", axis_up="Z", bake_space_transform=False,
-            bake_anim=any(o.animation_data and o.animation_data.action for o in bpy.context.scene.objects), path_mode="COPY", embed_textures=True,
+            bake_anim=KIND == "animation" or KIND == "model" and any(o.animation_data and o.animation_data.action for o in bpy.context.scene.objects),
+            bake_anim_use_all_actions=KIND == "model", bake_anim_use_nla_strips=KIND == "model", add_leaf_bones=KIND == "model", path_mode="COPY", embed_textures=True,
         )
     except Exception as e:
         report["problems"].append(f"FBX: {e}")
+    if KIND == "animation":
+        report["clips"] = separate(FOLDER, report["problems"])
 
     # The picture is taken in a scene of its own, so the user's stays as it is.
     scene = bpy.data.scenes.new("Kinetics picture")
@@ -185,7 +230,8 @@ if parts:
         if EXTRAS["toon"]:
             skins = {s.material for o in parts for s in o.material_slots if s.material and s.material.node_tree}
             undo = [draw_flat(m) for m in skins]
-        for o in parts:
+        scene.frame_current = bpy.context.scene.frame_current
+        for o in parts + skeletons:
             scene.collection.objects.link(o)
         middle, reach = (low + high) / 2, max((high - low).length / 2, 0.001)
         world = bpy.data.worlds.new("Kinetics picture")
@@ -234,4 +280,10 @@ if parts:
 
 for back in restore:
     back()
+for data, position in poses:
+    data.pose_position = position
+if KIND == "animation":
+    scene = bpy.context.scene
+    report["length"] = round((scene.frame_end - scene.frame_start) * scene.render.fps_base / scene.render.fps, 2)
+    scene.frame_set(now)
 print("KINETICS " + json.dumps(report))

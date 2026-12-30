@@ -1,137 +1,90 @@
 ---
 name: rigging-animation
-description: Rig, skin and prepare animation for Unity in Blender 5.3.1 - deform skeletons for Unity Humanoid (characters) and Generic (creatures, props, weapons), bone naming and hierarchy, automatic weights with normalisation and influence limits, deformation tests, mechanical rigs for moving parts, action/clip setup and FBX animation export. Use after the low-poly is approved, or whenever a rig, weights or animation clips are created or fixed.
+description: Rig characters in Blender with the standard skeleton that all characters of the app share - always the same 64 bone names, so every animation fits every character - with eyes that turn, lids that blink, lips and a jaw that open the mouth, weights, deformation tests, and simple mechanical rigs for things with moving parts. Use whenever a skeleton, weights, eyes or a mouth are made or corrected.
 ---
 
-# Rigging and Animation
+# Rigging
 
-The `technical-artist` agent owns this skill.
+## The standard skeleton
+Every character gets the same bones, with the same names, in the same resting pose. `add_skeleton` makes it. Never build, rename or leave out bones: an animation finds them by name.
 
-## When to use
-- Characters and creatures after their low-poly has passed QA.
-- Weapons, vehicles and props with moving parts (bolt, trigger, doors).
-- Creating or fixing skin weights, or creating animation clips for Unity.
-
-## Required inputs
-- The approved low-poly in an A-pose or T-pose (characters), or in its rest pose (creatures and props).
-- The rig type: **Humanoid** (human bipeds that need Unity retargeting) or **Generic** (everything else).
-- The list of animations needed, the loop flags, and whether root motion is used (from the brief).
-
-## Unity Humanoid requirements
-Unity needs these 15 bones mapped (the names are free, but keep them clear):
-Hips, Spine, Head; Left and Right UpperLeg, LowerLeg and Foot; Left and Right UpperArm,
-LowerArm and Hand.
-Optional bones: Chest, UpperChest, Neck, Shoulders, Toes, Eyes, Jaw and fingers (3 per digit).
-
-Studio rules:
-- A single root bone (`Root`) at the origin on the floor, parent of `Hips`. Required for root motion.
-- Bone names follow the Left and Right convention with a `.L` / `.R` or `_L` / `_R` suffix, used
-  consistently, so that Blender symmetry tools work.
-- The FBX skeleton contains **deform bones only** (`use_armature_deform_only=True` in the export).
-
-## Step-by-step
-
-### 0. Safety
-Do a versioned save. Rig a mesh that has its transforms applied:
-```python
-import bpy
-for name in ["<Asset>_Low"]:
-    ob = bpy.data.objects[name]
-    print(name, tuple(ob.scale), tuple(ob.rotation_euler))   # must be (1,1,1), (0,0,0)
-```
-
-### 1. Build the skeleton
-Choose one:
-- **A. Rigify, for a control rig** (if the Rigify addon is enabled; check with
-  `"rigify" in bpy.context.preferences.addons`). Generate the meta-rig, fit it to the mesh, and
-  generate the rig. Rigify's `DEF-` bones are the deform skeleton. **Verify that the DEF
-  hierarchy is continuous** (every DEF bone has a DEF parent up to the root). If it isn't, build
-  a separate clean game skeleton that follows the control rig with Copy Transforms
-  constraints, and export that one.
-- **B. A direct game skeleton, by script** (simple creatures and props):
-```python
-import bpy
-arm_data = bpy.data.armatures.new("<Asset>_Armature")
-arm = bpy.data.objects.new("<Asset>_Armature", arm_data)
-bpy.data.collections["<Asset>_Rig"].objects.link(arm)
-bpy.context.view_layer.objects.active = arm
-bpy.ops.object.mode_set(mode="EDIT")
-eb = arm_data.edit_bones
-root = eb.new("Root"); root.head = (0, 0, 0); root.tail = (0, 0.2, 0)
-hips = eb.new("Hips"); hips.head = (0, 0, 0.95); hips.tail = (0, 0, 1.05); hips.parent = root
-# ... continue the chain using positions measured on the mesh (get_scene_info / vertex bounds)
-bpy.ops.object.mode_set(mode="OBJECT")
-```
-- Take the joint positions from the mesh (the pivots of the joint loops). Don't guess.
-- Bone roll: keep it consistent (for limbs, the bend axis is the same on both sides). Use Blender's
-  recalculate-roll tools in Edit mode when needed.
-- **Mechanical rigs** (weapons and vehicles): one bone per moving part, positioned at the real
-  hinge or slide axis. Rigid parts use 100% weight on one bone (or object parenting for Generic rigs).
-
-### 2. Skin
-```python
-import bpy
-mesh, arm = bpy.data.objects["<Asset>_Low"], bpy.data.objects["<Asset>_Armature"]
-bpy.ops.object.mode_set(mode="OBJECT")
-for o in bpy.context.view_layer.objects: o.select_set(False)
-mesh.select_set(True); arm.select_set(True)
-bpy.context.view_layer.objects.active = arm
-bpy.ops.object.parent_set(type="ARMATURE_AUTO")
-
-bpy.context.view_layer.objects.active = mesh
-bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)   # Unity default: 4
-bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
-```
-- Automatic weights fail on non-manifold or intersecting meshes ("Bone Heat Weighting failed").
-  Fix the mesh, or use a temporary voxel-remeshed proxy with Data Transfer for the weights.
-- Clothing: transfer the weights from the body (Data Transfer modifier, vertex groups, nearest
-  face interpolated), then clean them up.
-- Raising the 4-influence limit needs the Unity project's Skin Weights quality setting, so
-  agree it with the Technical Artist.
-
-### 3. Deformation test
-1. Create a test action `<Asset>@ROM` (range of motion): about 90° bends at the knees and
-   elbows, shoulder raises, spine twist, neck turn, and finger curls.
-2. Inspect it with `mcp__blender__look`, `mode="frames"`, `frame_count=6`, `shading="solid"`,
-   plus close-ups of the shoulders, hips and elbows.
-3. Look for collapsing volume, candy-wrapper twists, vertices left behind, and clothing poking
-   through the body.
-4. Fix the weights, then test again. Keep the ROM action out of the export unless it is requested.
-
-### 4. Animation clips
-- One Blender Action per clip, named `<Asset>@<Clip>` (for example `Character_Operator_001@Idle`).
-- Keep the actions with a fake user (`action.use_fake_user = True`) so they are saved.
-- Frame rate from the brief (default 30 fps if none is given; record it). The clip ranges must
-  be exact (no extra frames on loops).
-- Root motion: animate `Root` only when the brief requires root motion. Otherwise keep `Root` static.
-
-### 5. Export
-Use `unity-pipeline` with `profile="skinned"` for the mesh and rig, and `profile="animation"`
-for clips (or include the clips in the skinned export if the brief prefers one file).
-
-### 6. Validate
-- `mcp__blender__get_scene_info` with `fields=["weights"]`: vertices with no deform bone, and
-  deform bones with no group.
-- `quality-control` with `stage="rig"`.
-- In Unity: Avatar configuration (Humanoid) with all required bones mapped and no muscle
-  warnings; a test animation plays without deformation errors. Otherwise mark it NOT RUN ("awaiting Unity import").
-
-## Quality validation criteria
-- No unweighted vertices; ≤ 4 influences unless agreed otherwise; weights normalised.
-- One root; a continuous deform hierarchy; no leaf bones in the export.
-- The ROM test shows acceptable deformation (with visual evidence attached to the report).
-- The clip names, ranges and loop flags match the brief.
-
-## Expected deliverables
-- `<Asset>_Armature` in `<Asset>_Rig`, the skinned mesh, the actions, and a versioned `.blend`.
-- ROM preview frames in `renders/`, and rig notes in `<Asset>_TechReport.md` (bone count,
-  Humanoid mapping, influences, clips).
-
-## Error handling and recovery
-| Problem | Action |
+| Part | Bones |
 |---|---|
-| `Bone Heat Weighting: failed to find solution` | The mesh is non-manifold, has duplicates or is scaled. Clean it, apply the scale, or use a proxy and Data Transfer. |
-| The mesh explodes or offsets on export or in Unity | The armature or mesh transforms are not applied, or the axis settings differ. Check the scale, the rest pose and the export profile. |
-| Unity Avatar errors | Missing required bones or a wrong hierarchy. Rename or remap the bones, or fix the parent chain, then re-export. |
-| Extra `_end` bones in Unity | `add_leaf_bones` was on. Re-export with the studio settings. |
-| Twisted forearms | Add twist bones (optional, budget permitting), or fix the roll consistency. |
+| Trunk | Root > Hips > Spine > Chest > UpperChest > Neck > Head |
+| Eyes, under Head | LeftEye, RightEye, LeftUpperLid, RightUpperLid, LeftLowerLid, RightLowerLid |
+| Mouth, under Head | Jaw, UpperLip, LowerLip, LeftMouthCorner, RightMouthCorner |
+| Arm, under UpperChest | LeftShoulder > LeftUpperArm > LeftLowerArm > LeftHand |
+| Hand | LeftThumbMetacarpal > LeftThumbProximal > LeftThumbDistal, and Index, Middle, Ring, Little each with Proximal > Intermediate > Distal |
+| Leg, under Hips | LeftUpperLeg > LeftLowerLeg > LeftFoot > LeftToes |
+
+The right side has the same with `Right`. Unity Humanoid and the humanoid profile of Godot know these names. Left is the character's own left, which is +X, since the front is -Y.
+
+## Joints
+Characters that were made with `add_human` and not changed need no measuring. For others measure the middle of the limb, on the mesh:
+
+- Shoulder: inside the ball of the shoulder, about 3 to 4 cm below its top. Not at the edge of the trunk.
+- Elbow and knee: the middle of the thickness, where the limb bends.
+- Hip joint: at the height of the crotch or slightly above, in the middle of the thigh.
+- Ankle: middle of the joint. LeftToes: at the ball of the foot, near the sole.
+- Head: where the skull sits on the neck, below the ears.
+
+```python
+# Medir o meio do braço à altura do cotovelo
+import bpy
+from mathutils import Vector
+body = bpy.data.objects["Hero_Body"]
+near = [body.matrix_world @ v.co for v in body.data.vertices]
+ring = [p for p in near if p.x > 0.2 and abs(p.z - 1.08) < 0.01]
+print(sum(ring, Vector()) / len(ring))
+```
+
+## Eyes
+- Each eyeball is a mesh, or a part of one, that is a whole ball behind the opening of the lids. LeftEye goes exactly in its middle, or the eye slides out of its socket when it turns.
+- The iris belongs to the eyeball and turns with it. A cornea in a mesh of its own must follow the same bone.
+- The lids need edges of their own around the opening. They turn about the middle of the eyeball, so that they glide over it.
+- Test: `Look` [0, 22], [0, -22], [-15, 0], [15, 0], `Blink` 0.5 and 1. Closed lids meet without a gap, and the eye never comes through.
+- Eyes that are painted on the face can't turn. Make eyeballs, or say that this character only turns its head.
+
+## Mouth
+- The lips must be cut from each other: two edges that lie on one another, not one skin across. `Mouth` in `joints` is the point between them in the middle, LeftMouthCorner where they end.
+- The jaw turns in front of the ears. Chin, lower lip and lower teeth go with it, the upper lip and upper teeth stay with the head, and the cheeks stretch between them.
+- Inside there have to be teeth, a tongue and a dark cavity. `add_skeleton` puts them there. If the model has its own, give `mouth` false and bind those: upper teeth to Head, lower teeth and tongue to Jaw.
+- Test: `Mouth` 0.4 and 1, `Smile` 1 and -0.5, and both together with `Blink`. Look from the front, the side and close up. Lips don't tear at the corners, teeth don't cut through the lips.
+- Beards, moustaches and masks go with the skin below them. A hard mask or helmet only follows Head.
+
+## Weights
+- Weights of a point add up to 1, with at most 4 bones.
+- Clothes take the weights of the body below them, so that they bend together.
+- What is hard follows one bone: `rigid` {"Helmet": "Head"}. What hangs on the belt goes with Hips, a backpack with UpperChest.
+- A cape or a wide skirt far from the body: `cloth`.
+
+```python
+# Prender o capacete só à cabeça
+import bpy
+o = bpy.data.objects["Helmet"]
+o.vertex_groups.clear()
+o.vertex_groups.new(name="Head").add(range(len(o.data.vertices)), 1.0, "REPLACE")
+```
+
+## Test poses
+| Pose | Shows |
+|---|---|
+| Both UpperArm [0, 90, 0], then [150, 20, 0] | shoulders, armpits, straps |
+| LowerArm 130 | elbows, sleeves |
+| UpperLeg 90 and LowerLeg 90 | hips, crotch, holsters, knees |
+| Spine, Chest 25, then twist 30 | belts, vests, backpacks |
+| LeftFist, RightFist 1 | fingers, gloves, nails |
+| Head [30, 0, 50] | neck, collar, hair, beard |
+
+## Common faults
+| Fault | Cause |
+|---|---|
+| A piece stays behind | no weights, or an object that isn't below the character: bind it |
+| A piece at the hip follows the hand | the hand rests next to it: `rigid` to Hips |
+| The side is pulled up with the arm | the arm touches the trunk in rest: check LeftUpperArm and LeftLowerArm |
+| Shoulder collapses | the joint sits too low or too far out |
+| The eye bulges out when it looks aside | the eye joint isn't in the middle of the ball |
+| The mouth opens but the lips stick | the lips aren't cut, or `Mouth` is too high or too low |
+
+## Things with moving parts
+A door, a wheel or a trigger needs no skeleton: an empty at the real hinge or axis, and the part below it. Only what bends needs bones.

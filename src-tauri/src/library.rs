@@ -26,6 +26,16 @@ pub enum Role {
     Error,
 }
 
+/// What was made: a model from words, a skeleton for one, or a scene in which several move.
+#[derive(Clone, Copy, PartialEq, Default, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Craft {
+    #[default]
+    Model,
+    Rig,
+    Animation,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
     pub role: Role,
@@ -45,6 +55,25 @@ pub struct Stats {
     /// Only for models that will be printed.
     #[serde(default)]
     pub print: Option<Print>,
+    #[serde(default)]
+    pub bones: u64,
+    /// The movements of each object, in files of their own in `animations`.
+    #[serde(default)]
+    pub clips: Vec<Clip>,
+    /// Seconds that the whole scene plays.
+    #[serde(default)]
+    pub length: Option<f64>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Clip {
+    pub object: String,
+    pub clip: String,
+    pub seconds: f64,
+    /// FBX for the engines, with nothing but the skeleton if the object has one.
+    pub file: String,
+    /// GLB of the object with all its clips.
+    pub whole: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -77,6 +106,11 @@ impl Print {
 pub struct Model {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub craft: Craft,
+    /// The models that a rig or an animation began with.
+    #[serde(default)]
+    pub from: Vec<String>,
     pub status: Status,
     pub created: u64,
     pub updated: u64,
@@ -140,7 +174,7 @@ impl Library {
             .map_err(|e| format!("Não consegui guardar o modelo: {e}"))
     }
 
-    pub fn create(&self, name: &str, profile: Option<String>) -> Result<Model> {
+    pub fn create(&self, name: &str, profile: Option<String>, craft: Craft) -> Result<Model> {
         let at = now();
         let slug = slug(name);
         let id = if slug.is_empty() { at.to_string() } else { format!("{slug}-{at}") };
@@ -148,6 +182,8 @@ impl Library {
         let model = Model {
             id,
             name: name.into(),
+            craft,
+            from: vec![],
             status: Status::Stopped,
             created: at,
             updated: at,
@@ -223,7 +259,7 @@ mod tests {
     fn a_model_is_kept_and_ids_are_never_paths() {
         let root = std::env::temp_dir().join(format!("kinetics-test-{}", now()));
         let library = Library::open(root.clone()).unwrap();
-        let model = library.create("Balão de Ar / Quente!", None).unwrap();
+        let model = library.create("Balão de Ar / Quente!", None, Craft::Model).unwrap();
         assert!(model.id.starts_with("balao-de-ar-quente-"));
         library.change(&model.id, |m| m.status = Status::Working).unwrap();
         let names = library.add_images(&model.id, &[vec![0xff, 0xd8, 0xff, 0]]).unwrap();

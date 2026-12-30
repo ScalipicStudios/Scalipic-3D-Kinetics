@@ -1,7 +1,7 @@
 //! Agents, skills and profiles: texts the user can change, and that Claude works by.
 //! This program is also the MCP server that hands them out (`--guides <folder>`), so any assistant can read them.
 
-use crate::library::Result;
+use crate::library::{Craft, Result};
 use include_dir::{Dir, include_dir};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -186,10 +186,23 @@ pub fn prompt(home: &Path, profile: Option<&str>) -> String {
 
 /// The tools that build something in the Blender of the app, with its own scripts.
 fn build(home: &Path, tool: &str, input: &Value) -> Result<String> {
-    let script = if tool == "add_human" { include_str!("../scripts/human.py") } else { include_str!("../scripts/surfaces.py") };
+    let script = match tool {
+        "add_human" => include_str!("../scripts/human.py"),
+        "add_material" => include_str!("../scripts/surfaces.py"),
+        "add_skeleton" => include_str!("../scripts/rig.py"),
+        _ => include_str!("../scripts/motion.py"),
+    };
     let blender = crate::blender::Blender::again(home).ok_or("Blender isn't open.")?;
-    let said = blender.make(script, input, &home.join("people.blend"))?;
-    said.lines().find_map(|l| l.strip_prefix("KINETICS ")).map(Into::into).ok_or_else(|| "Blender didn't say what it made.".into())
+    blender.make(script, input, &home.join("people.blend"))
+}
+
+/// Which of the tools above belong to the work.
+pub fn makers(craft: Craft) -> &'static [&'static str] {
+    match craft {
+        Craft::Model => &["add_human", "add_material"],
+        Craft::Rig => &["add_skeleton", "pose_character"],
+        Craft::Animation => &["animate_character", "pose_character", "add_material"],
+    }
 }
 
 fn load(home: &Path, tool: &str, input: &Value) -> Result<String> {
@@ -225,10 +238,10 @@ fn files(folder: &Path, before: &str) -> Vec<String> {
 }
 
 /// The MCP server: one JSON message per line, until the other side closes.
-pub fn serve(home: &Path) {
+pub fn serve(home: &Path, craft: Craft) {
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines().map_while(|l| l.ok()) {
-        if let Some(answer) = serde_json::from_str(&line).ok().and_then(|m| answer(home, &m))
+        if let Some(answer) = serde_json::from_str(&line).ok().and_then(|m| answer(home, craft, &m))
             && writeln!(out, "{answer}").and_then(|()| out.flush()).is_err()
         {
             return;
@@ -276,6 +289,51 @@ fn human() -> Value {
     }, "required": ["name", "sex"]})
 }
 
+const SKELETON: &str = "Gives a character of the scene the skeleton that all characters of this app share, bound to every mesh of it: body, eyes, lids, lips, jaw, fingers, clothes and equipment, with teeth and a tongue in the mouth. \
+It answers where the joints are, whether the mouth opens, which lids and eyes it found, and notes on what to check. Calling it again replaces the skeleton, and one the model had before too.";
+const POSE: &str = "Puts a character in a pose, to test its skeleton or to look at an idea. It makes no keys.";
+const ANIMATE: &str = "Makes a clip for a character: ready movements, your own poses at moments in time, or both, the poses over the movements. It becomes an action `<Character>@<clip>` that plays on it, and fits every other character too.";
+const TURNS: &str = "Degrees for each bone, counted from standing with the arms hanging down: a number that bends it, or [bend, side, twist], or {\"bend\", \"side\", \"twist\", \"move\": [left, forward, up] in metres}. \
+Bend: Spine, Chest, Neck and Head forwards, UpperArm and UpperLeg swing forwards, LowerArm and LowerLeg close the elbow and the knee, Hand and fingers towards the palm, Foot and Toes up, Shoulder up. \
+Side: limbs away from the body (LeftUpperArm 90 is straight out), trunk and head to the character's left. Twist: limbs outwards, trunk and head turn to the character's left, Root turns the whole character. Hips and Root can move. \
+Besides bone names: Blink, LeftBlink, RightBlink, Mouth and LeftFist, RightFist from 0 to 1, Smile from -1 to 1, Look [down, left] in degrees up to about 25. \
+A relaxed arm: UpperArm [1, 9, 14], LowerArm 13.";
+
+fn skeleton() -> Value {
+    json!({"type": "object", "properties": {
+        "character": {"type": "string", "description": "Its name, if there are several"},
+        "joints": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+            "description": "Middle of joints in world metres, for those that aren't known or came out wrong: Hips, Neck, Head (where the neck meets the skull), LeftUpperArm (shoulder joint), LeftLowerArm (elbow), LeftHand (wrist), LeftUpperLeg (hip joint), LeftLowerLeg (knee), LeftFoot (ankle), LeftToes (ball of the foot), LeftEye (middle of the eyeball), Mouth (between the lips, in the middle), LeftMouthCorner, HeadTop, or any other bone. Left is the character's own left, +X. The right side is mirrored if it isn't given."},
+        "rigid": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Objects that follow one bone without bending, such as {\"Helmet\": \"Head\"}"},
+        "cloth": {"type": "array", "items": {"type": "string"}, "description": "Objects far from the body that must bend all the same, such as a cape or a wide skirt. Without it they are taken for something carried."},
+        "mouth": {"type": "boolean", "description": "false leaves out teeth and tongue, for a mask or a mouth that has its own"},
+    }})
+}
+
+fn movement() -> Value {
+    json!({"type": "object", "properties": {
+        "character": {"type": "string", "description": "Its name, if there are several"},
+        "clip": {"type": "string", "description": "Short English name, such as Walk"},
+        "motions": {"type": "array", "description": "Played together: a whole-body one below, the others over it", "items": {"type": "object", "properties": {
+            "name": {"type": "string", "enum": ["idle", "walk", "run", "jump", "sit", "wave", "talk", "blink", "nod", "shake_head", "look_around"]},
+            "speed": {"type": "number", "description": "1 is usual"},
+            "amount": {"type": "number", "description": "How large, 1 is usual"},
+            "from": {"type": "number", "description": "Second it begins, if not all the time"},
+            "to": {"type": "number", "description": "Second it ends"},
+        }, "required": ["name"]}},
+        "keys": {"type": "array", "description": "Your own poses. Bones that a pose doesn't name go on with the motions. In between it moves smoothly.", "items": {"type": "object", "properties": {
+            "at": {"type": "number", "description": "Second"},
+            "pose": {"type": "object", "description": TURNS},
+        }, "required": ["at", "pose"]}},
+        "seconds": {"type": "number", "description": "How long the clip is"},
+        "start": {"type": "integer", "description": "Frame it begins at, 1 if not said"},
+        "loop": {"type": "boolean", "description": "Ends as it began"},
+        "travel": {"type": "boolean", "description": "Walks and runs cover ground instead of staying on the spot"},
+        "ground": {"type": "boolean", "description": "Keeps the feet on the ground, true if not said"},
+        "blink": {"type": "boolean", "description": "Blinks by itself, true if not said"},
+    }, "required": ["clip"]})
+}
+
 fn material() -> Value {
     json!({"type": "object", "properties": {
         "objects": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Names of the objects that get it"},
@@ -291,7 +349,23 @@ fn material() -> Value {
     }, "required": ["objects", "name", "surface"]})
 }
 
-fn answer(home: &Path, message: &Value) -> Option<Value> {
+fn maker(tool: &str) -> Value {
+    let (text, input) = match tool {
+        "add_human" => (HUMAN, human()),
+        "add_material" => (MATERIAL, material()),
+        "add_skeleton" => (SKELETON, skeleton()),
+        "pose_character" => (POSE, json!({"type": "object", "properties": {
+            "character": {"type": "string", "description": "Its name, if there are several"},
+            "pose": {"type": "object", "description": TURNS},
+            "ground": {"type": "boolean", "description": "Keeps the feet on the ground, true if not said"},
+            "reset": {"type": "boolean", "description": "Back to rest instead of a pose"},
+        }})),
+        _ => (ANIMATE, movement()),
+    };
+    json!({"name": tool, "description": text, "inputSchema": input})
+}
+
+fn answer(home: &Path, craft: Craft, message: &Value) -> Option<Value> {
     let id = message.get("id")?;
     let name = json!({"type": "string", "description": "Name from the list"});
     let result = match message["method"].as_str()? {
@@ -301,18 +375,16 @@ fn answer(home: &Path, message: &Value) -> Option<Value> {
             "serverInfo": {"name": "kinetics-guides", "version": env!("CARGO_PKG_VERSION")},
         }),
         "ping" => json!({}),
-        "tools/list" => json!({"tools": [
+        "tools/list" => json!({"tools": Vec::from_iter([json!(
             {"name": "load_agent", "description": "The text of an agent: how to work on a kind of model.", "annotations": {"readOnlyHint": true},
-             "inputSchema": {"type": "object", "properties": {"name": name}, "required": ["name"]}},
-            {"name": "load_skill", "description": "The text of a skill, or one of its files.", "annotations": {"readOnlyHint": true},
-             "inputSchema": {"type": "object", "properties": {"name": name, "file": {"type": "string", "description": "A file of the skill, if not its text"}}, "required": ["name"]}},
-            {"name": "add_human", "description": HUMAN, "inputSchema": human()},
-            {"name": "add_material", "description": MATERIAL, "inputSchema": material()},
-        ]}),
+             "inputSchema": {"type": "object", "properties": {"name": name}, "required": ["name"]}}),
+            json!({"name": "load_skill", "description": "The text of a skill, or one of its files.", "annotations": {"readOnlyHint": true},
+             "inputSchema": {"type": "object", "properties": {"name": name, "file": {"type": "string", "description": "A file of the skill, if not its text"}}, "required": ["name"]}}),
+        ].into_iter().chain(makers(craft).iter().map(|t| maker(t))))}),
         "tools/call" => {
             let params = &message["params"];
             let tool = params["name"].as_str().unwrap_or_default();
-            let work = if tool.starts_with("add_") { build } else { load };
+            let work = if makers(craft).contains(&tool) { build } else { load };
             let done = work(home, tool, &params["arguments"]);
             json!({"isError": done.is_err(), "content": [{"type": "text", "text": done.unwrap_or_else(|e| e)}]})
         }
@@ -329,7 +401,7 @@ mod tests {
     fn guides_are_installed_changed_and_handed_out() {
         let home = std::env::temp_dir().join(format!("kinetics-guides-{}", crate::library::now()));
         install(&home).unwrap();
-        assert_eq!((list(&home, "agents").len(), list(&home, "skills").len()), (8, 11));
+        assert_eq!((list(&home, "agents").len(), list(&home, "skills").len()), (10, 12));
         assert!(list(&home, "agents").iter().chain(&list(&home, "skills")).all(|g| !g.description.is_empty() && g.original));
 
         assert!(save(&home, "agents", "a/../b", "---\ndescription: x\n---").is_err());
@@ -340,7 +412,7 @@ mod tests {
         assert!(list(&home, "agents").iter().chain(&list(&home, "skills")).all(|g| prompt(&home, None).contains(&format!("- {}: ", g.name))));
 
         let call = |tool: &str, input: Value| {
-            let said = answer(&home, &json!({"id": 1, "method": "tools/call", "params": {"name": tool, "arguments": input}})).unwrap();
+            let said = answer(&home, Craft::Model, &json!({"id": 1, "method": "tools/call", "params": {"name": tool, "arguments": input}})).unwrap();
             (said["result"]["isError"] == false, said["result"]["content"][0]["text"].as_str().unwrap().to_owned())
         };
         assert!(call("load_skill", json!({"name": "quality-control"})).1.contains("scripts/validate_asset.py"));
@@ -353,6 +425,9 @@ mod tests {
         assert_eq!(extras(&home, Some("anime")), json!({"toon": true, "print": false, "textures": 1024}));
         assert_eq!(extras(&home, Some("aaa"))["textures"], 4096);
         assert!(call("add_human", json!({"name": "A", "sex": "male"})).1.contains("Blender isn't open"));
+        let offered = |craft| answer(&home, craft, &json!({"id": 1, "method": "tools/list"})).unwrap().to_string();
+        assert!(offered(Craft::Rig).contains("add_skeleton") && !offered(Craft::Rig).contains("add_human"));
+        assert!(offered(Craft::Animation).contains("look_around") && !offered(Craft::Model).contains("animate_character"));
         fs::remove_dir_all(home).unwrap();
     }
 

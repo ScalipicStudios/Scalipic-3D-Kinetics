@@ -2,7 +2,7 @@
 //! the agents and skills, and no others.
 
 use crate::{guides, kit};
-use crate::library::{Result, image_type};
+use crate::library::{Craft, Result, image_type};
 use crate::programs::{self, command};
 use crate::settings::{Kind, Program};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -13,11 +13,24 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Not among them: what costs money, downloads things or changes the add-on.
-const TOOLS: [&str; 7] = [
-    "blender/get_scene_info", "blender/execute_blender_code", "blender/look",
-    "guides/load_agent", "guides/load_skill", "guides/add_human", "guides/add_material",
+const TOOLS: [&str; 5] = [
+    "blender/get_scene_info", "blender/execute_blender_code", "blender/look", "guides/load_agent", "guides/load_skill",
 ];
 const RULES: &str = include_str!("../scripts/rules.md");
+
+fn tools(craft: Craft) -> Vec<String> {
+    TOOLS.iter().map(|t| t.to_string()).chain(guides::makers(craft).iter().map(|t| format!("guides/{t}"))).collect()
+}
+
+/// How to write scripts, and what isn't allowed, is the same for all.
+fn rules(craft: Craft) -> String {
+    let own = match craft {
+        Craft::Model => return RULES.into(),
+        Craft::Rig => include_str!("../scripts/rig.md"),
+        Craft::Animation => include_str!("../scripts/animate.md"),
+    };
+    format!("{own}{}", RULES.find("\nWriting scripts").map_or("", |at| &RULES[at..]))
+}
 
 pub enum Event {
     Session(String),
@@ -107,6 +120,7 @@ pub struct Order<'a> {
     pub home: &'a Path,
     pub folder: &'a Path,
     pub port: u16,
+    pub craft: Craft,
     pub profile: Option<&'a str>,
     pub session: Option<&'a str>,
     pub text: &'a str,
@@ -117,7 +131,7 @@ pub struct Order<'a> {
 pub fn run(order: &Order, started: impl FnOnce(u32), mut on: impl FnMut(Event)) -> Result<()> {
     let program = order.program;
     let other = program.kind == Kind::OpenCode;
-    let rules = format!("{RULES}{}", guides::prompt(order.home, order.profile));
+    let rules = format!("{}{}", rules(order.craft), guides::prompt(order.home, order.profile));
     let port = order.port.to_string();
     // Scripts of the assistant get no files, processes or network, and nothing is reported elsewhere.
     let env = json!({"BLENDER_MCP_SAFE_MODE": "1", "BLENDER_MCP_DISABLE_TELEMETRY": "1", "BLENDER_PORT": port});
@@ -125,14 +139,15 @@ pub fn run(order: &Order, started: impl FnOnce(u32), mut on: impl FnMut(Event)) 
     blender.extend(["--port".into(), port.clone()]);
     let this = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
     let home = order.home.to_string_lossy();
-    let guides = [this.as_str(), "--guides", &home];
+    let craft = json!(order.craft);
+    let guides = [this.as_str(), "--guides", &home, craft.as_str().unwrap_or_default()];
 
     let mut asked = program.command()?;
     let mut message = order.text.to_owned();
     if other {
         // OpenCode reads its settings from the folder it works in.
         let place = order.home.join("opencode");
-        let allow = TOOLS.map(|t| json!({"action": t.replace('/', "_"), "resource": "*", "effect": "allow"}));
+        let allow = tools(order.craft).into_iter().map(|t| json!({"action": t.replace('/', "_"), "resource": "*", "effect": "allow"}));
         let deny = json!({"action": "*", "resource": "*", "effect": "deny"});
         let settings = json!({
             "$schema": "https://opencode.ai/config.json",
@@ -156,7 +171,7 @@ pub fn run(order: &Order, started: impl FnOnce(u32), mut on: impl FnMut(Event)) 
             "blender": {"type": "stdio", "command": blender[0], "args": blender[1..], "env": env},
             "guides": {"type": "stdio", "command": guides[0], "args": guides[1..]},
         }});
-        let tools = TOOLS.map(|t| format!("mcp__{}", t.replace('/', "__"))).join(",");
+        let tools = tools(order.craft).iter().map(|t| format!("mcp__{}", t.replace('/', "__"))).collect::<Vec<_>>().join(",");
         asked
             .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
             .args(["--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk", "--allowedTools", &tools])
@@ -317,6 +332,10 @@ fn step(tool: &str, input: &Value) -> String {
         "load_skill" => format!("Skill: {name}"),
         "add_human" => format!("A criar a pessoa: {name}"),
         "add_material" => format!("Material: {name}"),
+        "add_skeleton" => "A criar o esqueleto e a ligá-lo ao corpo".into(),
+        "pose_character" if input["reset"] == true => "A voltar à pose de repouso".into(),
+        "pose_character" => "A testar uma pose".into(),
+        "animate_character" => format!("A animar: {}", input["character"].as_str().unwrap_or("personagem")),
         "execute_blender_code" => {
             let code = input["code"].as_str().unwrap_or_default();
             let first = code.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();

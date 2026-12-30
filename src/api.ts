@@ -3,13 +3,19 @@ import { listen } from "@tauri-apps/api/event";
 
 export type Status = "working" | "ready" | "failed" | "stopped";
 export type Message = { role: "user" | "claude" | "step" | "error"; text: string; images: string[]; at: number };
+/** The movement of one object, in files of its own. `whole` has all clips of the object. */
+export type Clip = { object: string; clip: string; seconds: number; file: string; whole: string };
+export type Craft = "model" | "rig" | "animation";
 export type Model = {
   id: string;
   name: string;
+  craft: Craft;
+  /** The models that a rig or an animation is made of. */
+  from: string[];
   status: Status;
   created: number;
   updated: number;
-  stats: { parts: number; triangles: number; size: [number, number, number]; print?: { open: number; groups: number; base: boolean } | null } | null;
+  stats: { parts: number; triangles: number; size: [number, number, number]; print?: { open: number; groups: number; base: boolean } | null; bones: number; clips: Clip[]; length: number | null } | null;
   profile?: string | null;
   messages: Message[];
 };
@@ -35,7 +41,8 @@ export const api = {
   setup: () => invoke<Setup>("setup"),
   list: () => invoke<Model[]>("list_models"),
   create: (name: string, text: string, images: string[], profile: string | null) => invoke<Model>("create_model", { name, text, images, profile }),
-  send: (id: string, text: string, images: string[]) => invoke<Model>("send_message", { id, text, images }),
+  createFrom: (craft: Craft, name: string, text: string, images: string[], from: string[]) => invoke<Model>("create_from", { craft, name, text, images, from }),
+  send: (id: string, text: string, images: string[], more: string[]) => invoke<Model>("send_message", { id, text, images, more }),
   stop: () => invoke<void>("stop"),
   file: (id: string, file: string) => invoke<ArrayBuffer>("model_file", { id, file }),
   openInBlender: (id: string) => invoke<void>("open_in_blender", { id }),
@@ -64,4 +71,9 @@ export const api = {
   onPicture: (run: (picture: { model: string; data: string }) => void) => listen<{ model: string; data: string }>("picture", (e) => run(e.payload)),
 };
 
+export const crafts: Record<Craft, { page: string; working: string }> = {
+  model: { page: "Biblioteca", working: "A modelar" },
+  rig: { page: "Rigging", working: "A fazer o rig" },
+  animation: { page: "Animação", working: "A animar" },
+};
 export const statusText: Record<Status, string> = { working: "A modelar", ready: "Pronto", failed: "Falhou", stopped: "Parado" };

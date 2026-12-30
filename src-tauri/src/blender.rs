@@ -109,8 +109,15 @@ impl Blender {
         let code = script
             .replace("# __MATERIALS__", include_str!("../scripts/materials.py"))
             .replace("__FILE__", &text(&json!(people)))
+            .replace("__SKELETON__", include_str!("../scripts/skeleton.json"))
             .replace("__INPUT__", &text(input));
-        self.run(&code, 180)
+        let said = self.run(&code, 580)?;
+        said.lines().find_map(|l| l.strip_prefix("KINETICS ")).map(Into::into).ok_or_else(|| "O Blender não disse o que fez.".into())
+    }
+
+    /// Puts models of the library in the scene, unless they are in it already. Returns what is there now, as JSON.
+    pub fn bring(&self, folder: &Path, sources: &[Value]) -> Result<String> {
+        self.make(include_str!("../scripts/bring.py"), &json!({"folder": folder, "sources": sources}), Path::new(""))
     }
 
     /// Runs one of the app's own scripts and returns what it printed.
@@ -148,7 +155,7 @@ impl Blender {
             problems: Vec<String>,
         }
         let place = serde_json::to_string(&folder.to_string_lossy()).map_err(|e| e.to_string())?;
-        let script = include_str!("../scripts/finish.py").replace("# __BAKE__", include_str!("../scripts/bake.py"));
+        let script = include_str!("../scripts/finish.py").replace("# __BAKE__", include_str!("../scripts/bake.py")).replace("# __CLIPS__", include_str!("../scripts/clips.py"));
         let script = script.replace("__FOLDER__", &place).replace("__EXTRAS__", &extras.to_string());
         let said = self.run(&script, 900)?;
         let line = said.lines().find_map(|l| l.strip_prefix("KINETICS ")).ok_or("O Blender não disse o que guardou.")?;

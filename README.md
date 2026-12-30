@@ -2,9 +2,15 @@
 
 # Scalipic 3D Kinetics
 
-Uma biblioteca de modelos 3D feitos por IA. Descreves um objeto, juntas imagens de referência, e o Claude modela-o no Blender à tua frente. Depois rodas o modelo, pedes alterações ou continuas à mão.
+Um estúdio 3D feito com IA. Descreves o que queres e o Claude trabalha no Blender à tua frente:
 
-*A desktop library of 3D models: describe an object, add reference images, and Claude builds it in Blender. The interface is in Portuguese.*
+- **Modelar**: descreves um objeto ou uma personagem, juntas imagens de referência, e ele modela-o com texturas.
+- **Rigging**: dá esqueleto às personagens, com olhos e boca, sempre com os mesmos nomes de bones.
+- **Animação**: juntas vários objetos numa cena, contas o que acontece, e cada um fica também com a sua animação em separado.
+
+Depois vês o resultado na app, pedes alterações ou continuas à mão.
+
+*A desktop 3D studio: describe an object and Claude models it in Blender, rigs characters with one shared skeleton (eyes and mouth included), and animates scenes with several objects. The interface is in Portuguese.*
 
 ![Um jerrican feito na app](docs/modelo.png)
 
@@ -67,6 +73,28 @@ Tudo vem das páginas oficiais (blender.org e PyPI), em versões fixas, e a app 
 
 ![Novo modelo](docs/novo.png)
 
+### Rigging
+
+Em **Rigging**, **Novo rig**: escolhes uma personagem acabada da Biblioteca e o Claude dá-lhe um esqueleto, prende-lhe o corpo, a roupa e o equipamento, e testa-a em várias poses. O modelo original não muda.
+
+O esqueleto é sempre o mesmo: 64 bones com os mesmos nomes e a mesma pose de repouso (`Hips`, `Spine`, `Head`, `LeftUpperArm`, `RightFoot`…), os que o Humanoid do Unity e o perfil humanoide do Godot conhecem. Por isso, uma animação feita para uma personagem serve em todas. Inclui a cara: olhos que viram, pálpebras que fecham, maxilar, lábios e cantos da boca, com dentes e língua lá dentro.
+
+![Uma personagem com o esqueleto](docs/rigging.png)
+
+### Animação
+
+Em **Animação**, **Nova animação**: escolhes os objetos e personagens que entram e descreves o que acontece. Podes juntar mais depois. O Claude anima a cena toda, e a app guarda também cada objeto em separado:
+
+| Ficheiro | O que é |
+|---|---|
+| `model.glb`, `model.fbx` | A cena inteira, com tudo a mexer |
+| `animations/<Objeto>.glb` | Um objeto completo, com todos os seus movimentos |
+| `animations/<Objeto>@<Movimento>.fbx` | Um movimento. Nas personagens, só o esqueleto, para usar noutras |
+
+Na app podes ver a cena inteira ou um objeto de cada vez, com pausa e o esqueleto por cima. Para andar ou gesticular, uma personagem precisa primeiro de um rig.
+
+![Animação](docs/animacao.png)
+
 ### Perfis
 
 | Perfil | Para quê |
@@ -109,7 +137,7 @@ A app encontra sozinha o Claude Code, ou indicas onde está. Também podes usar 
 
 | O quê | Windows | Linux |
 |---|---|---|
-| Modelos: `.blend`, `.glb`, `.fbx`, `.stl`, imagens e conversa | `Documentos\Scalipic 3D Kinetics` | a mesma pasta em Documentos |
+| Modelos, rigs e animações: `.blend`, `.glb`, `.fbx`, `.stl`, imagens e conversa | `Documentos\Scalipic 3D Kinetics` | a mesma pasta em Documentos |
 | Agents, skills, perfis e configuração | `%LOCALAPPDATA%\com.scalipic.kinetics3d` | `~/.local/share/com.scalipic.kinetics3d` |
 
 `KINETICS_LIBRARY` e `KINETICS_HOME` indicam outras pastas.
@@ -117,13 +145,16 @@ A app encontra sozinha o Claude Code, ou indicas onde está. Também podes usar 
 ## Privacidade e segurança
 
 - O texto e as imagens vão para o Claude, ou para o fornecedor do programa que escolheres. Para procurar atualizações, a app pergunta ao GitHub qual é a última versão, e o Blender portátil vem de blender.org e do PyPI. Não envia mais nada, e a telemetria do addon do Blender fica desligada.
-- O Claude só pode observar, medir e correr scripts no Blender, ler os agents e skills, e usar as ferramentas da app para pessoas e materiais. Os scripts correm em modo seguro, sem ficheiros, programas ou rede.
+- O Claude só pode observar, medir e correr scripts no Blender, ler os agents e skills, e usar as ferramentas da app para pessoas, materiais, esqueletos e movimentos. Os scripts correm em modo seguro, sem ficheiros, programas ou rede.
 - A app abre um Blender próprio, numa porta própria. Não mexe noutro que tenhas aberto.
 
 ## Limites
 
-- Faz um modelo de cada vez.
-- As pessoas vêm em pose A e sem esqueleto para animar.
+- Faz um trabalho de cada vez: um modelo, um rig ou uma animação.
+- As animações separadas ainda não foram confirmadas dentro do Unity, do Unreal e do Godot.
+- As pessoas vêm em pose A e sem esqueleto. Ganham-no em Rigging.
+- O esqueleto é para personagens com cabeça, dois braços e duas pernas. Outros objetos animam-se por partes.
+- No Unreal, esqueletos e animações são copiados para o projeto, mas tens de os arrastar para o Content Browser.
 - Animais e criaturas são modelados de raiz e podem precisar de várias alterações.
 - A versão Linux é construída e testada automaticamente, mas ainda não foi usada com o Blender e o Claude.
 
@@ -145,10 +176,12 @@ O instalador leva a app dentro dele, por isso constrói-se depois dela:
 | `src` | A interface, em React e three.js |
 | `src-tauri/src` | A app, em Rust e Tauri |
 | `src-tauri/src/kit.rs` | Prepara o Blender portátil. As versões e impressões digitais estão aí e em `scripts/server.txt` |
-| `src-tauri/scripts` | O que corre no Blender, e `rules.md`, as regras dadas ao Claude |
+| `src-tauri/scripts` | O que corre no Blender, e `rules.md`, `rig.md` e `animate.md`, as regras dadas ao Claude |
 | `src-tauri/defaults` | Os agents, skills e perfis que vêm com a app |
-| `src-tauri/people` | O corpo humano de base, e o script que o faz |
+| `src-tauri/people` | O corpo humano de base e o esqueleto comum, e os scripts que os fazem |
 | `installer` | O instalador e desinstalador |
+
+As versões são `BigFeature.SmallFeature.Hotfix`: o primeiro número sobe com uma novidade grande, o segundo com uma pequena e o terceiro com uma correção. Os que ficam à direita voltam a zero.
 
 Para publicar uma versão, muda o número em `package.json`, `src-tauri/tauri.conf.json` e nos dois `Cargo.toml`, e envia a tag com o mesmo número, como `v0.2.0`. O GitHub constrói, testa e põe os instaladores diretamente no release, e as apps instaladas atualizam-se.
 

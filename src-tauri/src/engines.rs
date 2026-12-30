@@ -79,15 +79,25 @@ impl Engine {
         Ok((tools, editor))
     }
 
-    /// Puts the model in the project and says what became of it.
-    pub fn send(self, with: &Connection, source: &Path, id: &str) -> Result<String> {
+    /// Puts the model in the project and says what became of it. What has bones or moves comes with its clips.
+    pub fn send(self, with: &Connection, from: &Path, id: &str, moving: bool) -> Result<String> {
         let project = self.check_project(&with.project)?;
+        let source = &from.join(self.file());
         let kind = source.extension().unwrap_or_default().to_string_lossy();
         // Unreal keeps its own format in Content, and what it was made from elsewhere.
         let folder = if self == Self::Unity { project.join("Assets").join(FOLDER) } else { project.join(FOLDER) };
         let file = folder.join(format!("{id}.{kind}"));
         let copied = fs::create_dir_all(&folder).and_then(|()| fs::copy(source, &file));
         copied.map_err(|e| format!("Não consegui copiar o modelo para {}: {e}", folder.display()))?;
+
+        if moving {
+            let clips = copy_clips(&from.join("animations"), &folder.join(format!("{id}_animations")), &kind);
+            clips.map_err(|e| format!("Não consegui copiar as animações para {}: {e}", folder.display()))?;
+            if self == Self::Unreal {
+                // Its server only knows how to import what doesn't move.
+                return Ok(format!("Copiado para {}. No Unreal, arrasta os ficheiros para o Content Browser: a importação de esqueletos e animações é feita no editor.", folder.display()));
+            }
+        }
 
         // The engine writes this when it has the model.
         let proof = match self {
@@ -130,6 +140,21 @@ impl Engine {
             Self::Unreal => unreal_import(&mut Server::open(&with.server)?, file, &unreal_asset(id)),
         }
     }
+}
+
+/// Those of before go, so that what was renamed isn't there twice. The rest of the folder stays.
+fn copy_clips(from: &Path, to: &Path, kind: &str) -> std::io::Result<()> {
+    let clips: Vec<_> = fs::read_dir(from).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == kind)).collect();
+    if clips.is_empty() {
+        return Ok(());
+    }
+    fs::create_dir_all(to)?;
+    for old in fs::read_dir(to)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == kind)) {
+        if !clips.iter().any(|c| c.file_name() == old.file_name()) {
+            fs::remove_file(old)?;
+        }
+    }
+    clips.iter().try_for_each(|c| fs::copy(c, to.join(c.file_name().unwrap_or_default())).map(drop))
 }
 
 fn changed(path: &Path) -> Option<std::time::SystemTime> {
@@ -266,10 +291,10 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("model.glb"), "glTF").unwrap();
         let with = Connection { project: root.to_string_lossy().into(), ..Default::default() };
-        assert!(Engine::Godot.send(&with, &root.join("model.glb"), "cup-1").is_err());
+        assert!(Engine::Godot.send(&with, &root, "cup-1", false).is_err());
         assert!(!root.join(FOLDER).exists());
         fs::write(root.join("project.godot"), "").unwrap();
-        assert!(Engine::Godot.send(&with, &root.join("model.glb"), "cup-1").unwrap().contains("Copiado"));
+        assert!(Engine::Godot.send(&with, &root, "cup-1", true).unwrap().contains("Copiado"));
         assert!(root.join(FOLDER).join("cup-1.glb").exists());
         fs::remove_dir_all(root).unwrap();
     }
